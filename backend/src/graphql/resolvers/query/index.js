@@ -8,8 +8,10 @@ import * as sales from "./sales.query.js";
 import * as services from "./services.query.js";
 import * as categories from "./categories.query.js";
 import * as formDrafts from "./formDrafts.query.js";
+import * as email from "./email.query.js";
 
 export default {
+  ...email,
   ...auth,
   ...roles,
   ...clients,

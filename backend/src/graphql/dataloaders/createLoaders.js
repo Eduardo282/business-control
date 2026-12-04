@@ -1,4 +1,5 @@
 import { pool } from "../../config/db.js";
+import { determineStatus, isService } from "../../utils/serviceStatus.js";
 
 class BatchLoader {
   constructor(batchLoadFn) {
@@ -95,22 +96,31 @@ export function createLoaders() {
       const ids = uniqueKeys(keys);
       if (!ids.length) return keys.map(() => []);
       const [rows] = await pool.query(
-        `SELECT cp.*, p.name as product_name, p.folio as product_folio
+        `SELECT cp.*, p.name as product_name, p.folio as product_folio, p.category as product_category, p.product_type, p.description as product_description
          FROM contact_products cp
          JOIN products p ON p.id = cp.product_id
-         WHERE cp.contact_id IN (?) AND cp.status = 'ACTIVE'`,
+         WHERE cp.contact_id IN (?)`,
         [ids],
       );
       const byContactId = new Map();
       for (const row of rows) {
+        if (!isService(row)) continue;
         const cId = String(row.contact_id);
         if (!byContactId.has(cId)) byContactId.set(cId, []);
         // Match the shape expected by listContactProductsAction
         byContactId.get(cId).push({
           ...row,
+          status: determineStatus(row.status, row.expiration_date),
           start_date: row.start_date && !isNaN(new Date(row.start_date)) ? new Date(row.start_date).toISOString() : null,
           expiration_date: row.expiration_date && !isNaN(new Date(row.expiration_date)) ? new Date(row.expiration_date).toISOString() : null,
-          product: { id: row.product_id, name: row.product_name, folio: row.product_folio },
+          product: {
+            id: row.product_id,
+            name: row.product_name,
+            folio: row.product_folio,
+            category: row.product_category,
+            product_type: row.product_type,
+            description: row.product_description,
+          },
         });
       }
       return keys.map((key) => byContactId.get(String(key)) || []);

@@ -107,6 +107,13 @@ CREATE TABLE IF NOT EXISTS products (
   CONSTRAINT fk_products_client FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS product_categories (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(120) NOT NULL UNIQUE,
+  product_type VARCHAR(20) NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS product_price_history (
   id INT AUTO_INCREMENT PRIMARY KEY,
   product_id INT NOT NULL,
@@ -127,7 +134,7 @@ CREATE TABLE IF NOT EXISTS product_update_history (
   CONSTRAINT fk_product_update_history_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS client_products (
+CREATE TABLE IF NOT EXISTS client_products ( 
   id INT AUTO_INCREMENT PRIMARY KEY,
   client_id INT NOT NULL,
   product_id INT NOT NULL,
@@ -160,7 +167,7 @@ CREATE TABLE IF NOT EXISTS contact_products (
 CREATE TABLE IF NOT EXISTS services (
   id INT AUTO_INCREMENT PRIMARY KEY,
   contact_product_id INT NOT NULL UNIQUE,
-  client_id INT NOT NULL,
+  client_id INT NULL,
   contact_id INT NOT NULL,
   product_id INT NOT NULL,
   folio VARCHAR(100) NULL,
@@ -180,7 +187,7 @@ CREATE TABLE IF NOT EXISTS services (
 CREATE TABLE IF NOT EXISTS quotes (
   id INT AUTO_INCREMENT PRIMARY KEY,
   folio VARCHAR(30) NULL,
-  client_id INT NOT NULL,
+  client_id INT NULL,
   contact_id INT NULL,
   user_id INT NULL,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -225,7 +232,7 @@ CREATE TABLE IF NOT EXISTS sales (
   id INT AUTO_INCREMENT PRIMARY KEY,
   folio VARCHAR(30) NULL,
   quote_id INT NOT NULL,
-  client_id INT NOT NULL,
+  client_id INT NULL,
   contact_id INT NULL,
   user_id INT NULL,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -295,12 +302,6 @@ CREATE TABLE IF NOT EXISTS support_messages (
     REFERENCES support_conversations(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS product_categories (
-  id INT AUTO_INCREMENT PRIMARY KEY,
-  name VARCHAR(120) NOT NULL UNIQUE,
-  product_type VARCHAR(20) NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;
 

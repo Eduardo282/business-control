@@ -80,20 +80,46 @@ export async function findSaleItemsBySaleId(saleId, queryRunner = pool) {
 }
 
 export async function listSales(pagination = {}, queryRunner = pool) {
-  const { limit, offset } = normalizePagination(pagination);
-  const [rows] = await queryRunner.query(
+  const runner = typeof pagination?.query === "function" ? pagination : queryRunner;
+  const paging = typeof pagination?.query === "function" ? {} : pagination;
+  const page = normalizePagination(paging);
+  if (page) {
+    const [rows] = await runner.query(
+      `SELECT ${SALE_COLUMNS}
+       FROM sales
+       WHERE is_deleted_admin = 0
+       ORDER BY created_at DESC
+       LIMIT ? OFFSET ?`,
+      [page.limit, page.offset],
+    );
+    return rows;
+  }
+  const [rows] = await runner.query(
     `SELECT ${SALE_COLUMNS}
      FROM sales
      WHERE is_deleted_admin = 0
-     ORDER BY created_at DESC
-     LIMIT ? OFFSET ?`,
-    [limit, offset],
+     ORDER BY created_at DESC`,
   );
   return rows;
 }
 
-export async function listSalesByUserId(userId, queryRunner = pool) {
-  const [rows] = await queryRunner.query(
+export async function listSalesByUserId(userId, pagination = {}, queryRunner = pool) {
+  const runner = typeof pagination?.query === "function" ? pagination : queryRunner;
+  const paging = typeof pagination?.query === "function" ? {} : pagination;
+  const page = normalizePagination(paging);
+  if (page) {
+    const [rows] = await runner.query(
+      `SELECT ${SALE_COLUMNS}
+       FROM sales
+       WHERE user_id = ?
+         AND is_deleted_admin = 0
+       ORDER BY created_at DESC
+       LIMIT ? OFFSET ?`,
+      [userId, page.limit, page.offset],
+    );
+    return rows;
+  }
+  const [rows] = await runner.query(
     `SELECT ${SALE_COLUMNS}
      FROM sales
      WHERE user_id = ?
@@ -104,8 +130,24 @@ export async function listSalesByUserId(userId, queryRunner = pool) {
   return rows;
 }
 
-export async function listPortalSalesByContact(contactId, queryRunner = pool) {
-  const [rows] = await queryRunner.query(
+export async function listPortalSalesByContact(contactId, pagination = {}, queryRunner = pool) {
+  const runner = typeof pagination?.query === "function" ? pagination : queryRunner;
+  const paging = typeof pagination?.query === "function" ? {} : pagination;
+  const page = normalizePagination(paging);
+  if (page) {
+    const [rows] = await runner.query(
+      `SELECT ${SALE_COLUMNS}
+       FROM sales
+       WHERE contact_id = ?
+         AND is_sent_to_client_portal = 1
+         AND is_deleted_portal = 0
+       ORDER BY created_at DESC
+       LIMIT ? OFFSET ?`,
+      [contactId, page.limit, page.offset],
+    );
+    return rows;
+  }
+  const [rows] = await runner.query(
     `SELECT ${SALE_COLUMNS}
      FROM sales
      WHERE contact_id = ?

@@ -11,8 +11,9 @@ import {
   insertUser,
   updateUserCredentials,
 } from "../../repositories/user.repository.js";
-import { signToken } from "../../utils/jwt.js";
+import { sessions } from "../../security/sessions.js";
 import { comparePassword, hashPassword } from "../../utils/password.js";
+import { requireUserManagementAccess } from "./authorization.js";
 import {
   isStrongPassword,
   PASSWORD_REQUIREMENTS_MESSAGE,
@@ -21,25 +22,14 @@ import {
 /**
  * Authenticates a backoffice user.
  */
-export async function loginAction({ email, password }) {
+export async function loginAction({ email, password }, { req, res, sessionService = sessions } = {}) {
   const user = await findActiveUserByEmail(email);
   if (!user) throw new Error("Credenciales inválidas");
 
   const ok = await comparePassword(password, user.password_hash);
   if (!ok) throw new Error("Credenciales inválidas");
 
-  const token = signToken({ userId: user.id, role: user.role_name });
-
-  return {
-    token,
-    user: {
-      id: user.id,
-      full_name: user.full_name,
-      email: user.email,
-      telefono: user.telefono,
-      role: { id: user.role_id, name: user.role_name },
-    },
-  };
+  return sessionService.issue("admin", user.id, user.password_hash, res, req);
 }
 
 /**
@@ -58,7 +48,8 @@ export async function registerUserAction({
   telefono: phoneNumber,
   password,
   role_name: roleName,
-}) {
+}, authorization) {
+  requireUserManagementAccess(authorization);
   const role = roleName?.trim().toUpperCase();
   const phone = phoneNumber?.trim();
 
@@ -113,7 +104,8 @@ export async function listRolesAction() {
 /**
  * Creates a backoffice role.
  */
-export async function createRoleAction({ name }) {
+export async function createRoleAction({ name }, authorization) {
+  requireUserManagementAccess(authorization);
   const roleName = name?.trim().toUpperCase();
   if (!roleName) throw new Error("Nombre de rol requerido");
 
@@ -133,6 +125,8 @@ export async function createRoleAction({ name }) {
 /**
  * Deletes a backoffice role.
  */
-export async function deleteRoleAction({ id }) {
-  return deleteRole(id);
+export async function deleteRoleAction({ id }, authorization) {
+  requireUserManagementAccess(authorization);
+  await deleteRole(id);
+  return true;
 }

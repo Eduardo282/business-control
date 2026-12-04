@@ -3,34 +3,11 @@
  * No sabe nada de base de datos, plantillas HTML ni correos.
  */
 import puppeteer from "puppeteer";
+import { createPdfRenderer } from "./pdf/pdfRenderer.js";
 
-let browserPromise = null;
+const renderer = createPdfRenderer({ launchBrowser: (options) => puppeteer.launch(options) });
 
-async function getBrowser() {
-  if (!browserPromise) {
-    browserPromise = puppeteer
-      .launch({
-        headless: "new",
-        args: [
-          "--no-sandbox",
-          "--disable-setuid-sandbox",
-          "--disable-dev-shm-usage",
-        ],
-      })
-      .then((browser) => {
-        browser.on("disconnected", () => {
-          browserPromise = null;
-        });
-        return browser;
-      })
-      .catch((error) => {
-        browserPromise = null;
-        throw error;
-      });
-  }
-
-  return browserPromise;
-}
+export const closePdfRenderer = () => renderer.close();
 
 
 /**
@@ -66,28 +43,17 @@ export async function renderHtmlToPdf(htmlContent, options = {}) {
     </div>
   `;
 
-  let page;
-  try {
-    const browser = await getBrowser();
-    page = await browser.newPage();
-    await page.setContent(htmlContent, { waitUntil: "domcontentloaded" });
-
-    const pdfBuffer = await page.pdf({
-      format,
-      printBackground,
-      displayHeaderFooter: true,
-      headerTemplate,
-      footerTemplate,
-      margin: {
-        top: "106px",
-        bottom: "80px",
-        left: "0",
-        right: "0",
-      },
-    });
-    return Buffer.from(pdfBuffer);
-  } finally {
-    if (page) await page.close();
-  }
+  return renderer.render(htmlContent, {
+    format,
+    printBackground,
+    displayHeaderFooter: true,
+    headerTemplate,
+    footerTemplate,
+    margin: {
+      top: "106px",
+      bottom: "80px",
+      left: "0",
+      right: "0",
+    },
+  });
 }
-

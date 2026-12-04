@@ -1,87 +1,23 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ExternalLink, FileText, FolderOpen, Search, Trash2, X } from "@icons";
 import {
   deletePortalSaleApi,
-  listPortalSalesApi,
 } from "../../actionsAPI/portal.api";
 import Swal from "sweetalert2";
-
-function formatMoney(value) {
-  return Number(value || 0).toLocaleString("es-MX", {
-    style: "currency",
-    currency: "MXN",
-  });
-}
-
-function formatDate(value) {
-  if (!value) return "—";
-  return new Date(value).toLocaleDateString("es-MX");
-}
-
-function getProductsSummary(sale) {
-  const items = sale.items || [];
-  if (!items.length) return "Sin productos";
-  const names = items.map((item) => item.product?.name).filter(Boolean);
-  const visible = names.slice(0, 2).join(", ");
-  const hidden = Math.max(0, names.length - 2);
-  return hidden > 0 ? `${visible} +${hidden}` : visible;
-}
+import { useSalesPage } from "../../hooks/useSalesPage";
+import { formatSaleMoney as formatMoney, formatSaleDate as formatDate, getSaleProductsSummary as getProductsSummary } from "@shared/salesSummary.js";
+import { isCurrentSession } from "../../services/session";
 
 export default function PortalSales() {
-  const [sales, setSales] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [q, setQ] = useState("");
   const [pageIndex, setPageIndex] = useState(0);
   const [pageSize, setPageSize] = useState(5);
 
   const SALES_PAGE_SIZE_OPTIONS = [5, 10, 25, 50, 100];
-
-  useEffect(() => {
-    let canceled = false;
-    setLoading(true);
-    listPortalSalesApi()
-      .then((data) => {
-        if (!canceled) setSales(data || []);
-      })
-      .catch((err) => {
-        if (!canceled) setError(err.message || "Error al cargar ventas");
-      })
-      .finally(() => {
-        if (!canceled) setLoading(false);
-      });
-
-    return () => {
-      canceled = true;
-    };
-  }, []);
-
-  const filteredSales = useMemo(() => {
-    const search = q.trim().toLowerCase();
-    if (!search) return sales;
-    return sales.filter((sale) =>
-      [sale.id, sale.folio, sale.quote?.folio, getProductsSummary(sale)]
-        .join(" ")
-        .toLowerCase()
-        .includes(search),
-    );
-  }, [q, sales]);
-
-  const pageCount = Math.max(1, Math.ceil(filteredSales.length / pageSize));
-
-  const paginatedSales = useMemo(() => {
-    const start = pageIndex * pageSize;
-    return filteredSales.slice(start, start + pageSize);
-  }, [filteredSales, pageIndex, pageSize]);
-
-  useEffect(() => {
-    setPageIndex(0);
-  }, [q]);
-
-  useEffect(() => {
-    setPageIndex((current) => Math.min(current, pageCount - 1));
-  }, [pageCount]);
+  const { rows: paginatedSales, totalCount, pageCount, loading, error: queryError, session } =
+    useSalesPage({ kind: "portal", q, pageIndex, pageSize, setPageIndex });
+  const error = queryError?.message || "";
 
   const canPreviousPage = pageIndex > 0;
   const canNextPage = pageIndex < pageCount - 1;
@@ -97,11 +33,12 @@ export default function PortalSales() {
       confirmButtonColor: "#ef4444",
     });
     if (!result.isConfirmed) return;
+    if (!isCurrentSession(session)) return;
 
     try {
       await deletePortalSaleApi(id);
-      setSales((current) => current.filter((sale) => String(sale.id) !== String(id)));
     } catch (err) {
+      if (!isCurrentSession(session)) return;
       Swal.fire({
         title: "Error",
         text: err.message || "No se pudo eliminar la venta.",
@@ -164,7 +101,7 @@ export default function PortalSales() {
                   Cargando ventas...
                 </td>
               </tr>
-            ) : filteredSales.length === 0 ? (
+            ) : totalCount === 0 ? (
               <tr>
                 <td className="p-12 text-center text-zinc-500" colSpan={6}>
                   <div className="flex flex-col items-center gap-3">
@@ -185,7 +122,7 @@ export default function PortalSales() {
                     </div>
                   </td>
                   <td className="p-4 font-mono text-xs font-semibold text-zinc-600 dark:text-zinc-300">
-                    {sale.quote?.folio || `#${sale.quote?.id || "—"}`}
+                    {sale.quote_folio || `#${sale.quote_id || "—"}`}
                   </td>
                   <td className="p-4 text-zinc-700 dark:text-zinc-300">
                     {getProductsSummary(sale)}
@@ -219,7 +156,7 @@ export default function PortalSales() {
         </table>
         </div>
 
-        {!loading && filteredSales.length > 0 && (
+        {!loading && totalCount > 0 && (
           <div className="flex items-center justify-between gap-3 border-t border-zinc-100 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
             <label className="flex items-center gap-2 text-sm text-zinc-500 dark:text-zinc-400">
               Mostrar

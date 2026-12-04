@@ -20,28 +20,38 @@ El repositorio es un monorepo de `pnpm` compuesto por una aplicación React, una
 
 ### Backoffice
 
-- Autenticación con JWT y acceso por roles `ADMIN`, `VENTAS` y `SOPORTE`.
-- Registro, edición, consulta y desactivación lógica de clientes y contactos.
-- Importación masiva y columnas dinámicas para información de clientes y contactos.
-- Catálogo de productos, servicios, categorías, precios e historial de cambios.
-- Creación de cotizaciones con productos, cantidades, descuentos, impuestos y reglas de precios compartidas.
-- Generación y envío de cotizaciones por correo electrónico.
-- Historial y seguimiento del estado de las cotizaciones.
-- Registro de cotizaciones aceptadas y generación de ventas.
-- Consulta del detalle de ventas y sus partidas.
+- Sesiones revocables en MySQL con cookies `HttpOnly` (`SameSite=Strict`), protección CSRF, cero tokens en `localStorage`/`sessionStorage` y acceso por roles `ADMIN`, `VENTAS` y `SOPORTE`.
+- Registro, edición, consulta y eliminación de clientes (conservando snapshots históricos en cotizaciones y ventas) y desactivación lógica de contactos.
+- Importación masiva desde Excel/Drive y columnas dinámicas en tiempo de ejecución para clientes y contactos.
+- Catálogo de productos, servicios, categorías, precios e historial de cambios y versiones.
+- Creación de cotizaciones con productos, cantidades, descuentos, IVA (16%) y reglas de precios compartidas.
+- Generación de PDF de cotizaciones (Puppeteer) y envío por correo electrónico mediante cola durable cifrada.
+- Historial y seguimiento del estado de las cotizaciones y solicitudes provenientes del portal.
+- Registro de cotizaciones aceptadas y generación de ventas totales o parciales (sin duplicar partidas vendidas).
+- Listado paginado de ventas con filtros/facetas, caché por sesión, detalle de partidas y exportación documental (PDF, Excel y Word `.doc`).
 - Exportación de tablas a PDF y Excel.
-- Borradores persistentes para formularios de trabajo.
+- Borradores persistentes para formularios de trabajo (`form_drafts`).
 - Chat de soporte en tiempo real con los contactos del portal.
+- Tema claro/oscuro independiente para backoffice y portal.
 
 ### Portal de contactos
 
-- Inicio de sesión independiente para contactos autorizados.
-- Panel con productos, servicios, cotizaciones y actividad reciente.
-- Consulta y respuesta de cotizaciones.
-- Consulta de ventas generadas a partir de cotizaciones aceptadas.
+- Inicio de sesión independiente con cookie `HttpOnly` propia para contactos autorizados.
+- Panel con productos, servicios activos, cotizaciones y actividad reciente.
+- Consulta, aceptación, rechazo, ocultado lógico y solicitud de nuevas cotizaciones.
+- Consulta paginada y detalle de ventas generadas a partir de cotizaciones aceptadas.
 - Catálogo de productos y servicios disponibles.
-- Chat de soporte en tiempo real.
-- Recuperación de contraseña y ajustes de cuenta.
+- Chat de soporte en tiempo real con aislamiento de conversaciones por contacto.
+- Recuperación de contraseña (enlaces de un solo uso de 15 minutos) y ajustes de cuenta.
+
+### Roles de acceso
+
+| Rol              | Superficie | Alcance efectivo                                                                                      |
+| ---------------- | ---------- | ----------------------------------------------------------------------------------------------------- |
+| `ADMIN`          | Backoffice | Acceso completo: clientes, contactos, catálogo, cotizaciones, ventas, soporte, usuarios y roles       |
+| `VENTAS`         | Backoffice | Operación comercial: clientes, contactos, catálogo, cotizaciones, ventas y soporte                    |
+| `SOPORTE`        | Backoffice | Centro de soporte y catálogo *(la UI muestra rutas de cotizaciones/ventas, pero el backend las restringe a `ADMIN`/`VENTAS`)* |
+| `CONTACT_PORTAL` | Portal     | Contacto activo con `has_portal_access = 1`; aislado estrictamente a sus propios documentos y soporte |
 
 ## Stack tecnológico
 
@@ -50,59 +60,75 @@ El repositorio es un monorepo de `pnpm` compuesto por una aplicación React, una
 | Frontend        | React 18, Vite 5, React Router, TanStack Query, TanStack Table, Tailwind CSS |
 | Backend         | Node.js, Express 5, Apollo Server 5, GraphQL, Socket.IO                      |
 | Datos           | MySQL 8, `mysql2`, migraciones SQL versionadas                               |
-| Seguridad       | JWT, bcryptjs, Helmet, CORS y protección de rutas por roles                  |
-| Documentos      | Puppeteer, jsPDF, jsPDF-AutoTable, ExcelJS y SheetJS                         |
+| Seguridad       | Sesiones MySQL, cookies `HttpOnly`/`SameSite=Strict`, CSRF, Web Locks, `BroadcastChannel`, JWT de propósito restringido, bcryptjs, Helmet y CORS |
+| Documentos      | Puppeteer, jsPDF, jsPDF-AutoTable, html2canvas, ExcelJS, SheetJS y exportación Word (`.doc`) |
 | Integraciones   | Nodemailer y validación de correo con ZeroBounce, obligatoria en producción  |
 | Calidad         | ESLint, Vitest, Node Test Runner, Playwright y GitHub Actions                |
 | Infraestructura | pnpm workspaces, Docker Compose y Nginx                                      |
 
 ## Arquitectura actual
 
-Business Control funciona como un **monolito modular**: frontend, backend y base de datos se despliegan como componentes separados, pero pertenecen al mismo producto y repositorio. La modularización está en progreso; existen módulos por dominio junto con carpetas horizontales heredadas. Por eso el proyecto no se presenta como una implementación completa de Clean Architecture o arquitectura hexagonal.
+Business Control funciona como un **monolito modular con arquitectura pragmática por capas**: frontend, backend y base de datos se despliegan como componentes separados, pero pertenecen al mismo producto y repositorio.
+
+- **Backend:** los módulos principales (`clients`, `contacts`, `products`, `quotes`, `sales`, `services`) separan casos de uso (`application/`), reglas de dominio (`domain/`) y adaptadores (`infrastructure/`), conectados por raíces de composición (`*Actions.js`). Áreas más acotadas (`users`, `drafts`, `chat`) mantienen una estructura directa. No se presenta como una implementación purista de Clean Architecture o arquitectura hexagonal.
+- **Frontend:** las pantallas consolidadas siguen el patrón **Página → Controlador / Tabla (`@tanstack/react-table`) / Exportación → Vista presentacional**, con caché de `TanStack Query` aislada por sesión. En Docker, Nginx actúa como proxy inverso en el mismo origen para `/graphql`, `/api/`, `/auth/` y `/socket.io/`.
+- **Reglas compartidas (`shared/`):** concentra las reglas puras que deben coincidir entre frontend y backend (cálculo de cotizaciones con IVA 16%, resumen/límites de exportación de ventas y fortaleza de contraseñas).
 
 ```text
-React / Vite
+React / Vite (Backoffice + Portal)
     |
-    |-- GraphQL -----------------------> Apollo resolvers
-    |                                      |
-    |                                      v
-    |                                módulos / acciones
-    |                                      |
-    |-- REST (clientes y contactos) --> rutas / servicios
-                                           |
-                                           v
-                                  repositorios / MySQL
-
-Portal y backoffice <------ Socket.IO ------> soporte en tiempo real
+    |-- GraphQL (/graphql) ---------------> Apollo 5 + Query Budget + DataLoaders
+    |                                             |
+    |                                             v
+    |                                    Módulos / Casos de uso (*Actions.js)
+    |                                       |           |              |
+    |-- REST (/api/clients, /api/contacts)->|           v              v
+    |-- REST (/auth/session, /csrf, /logout)|     Email Outbox    Cola PDF
+    |                                       v     (SMTP/Worker)  (Puppeteer)
+    |                               Repositorios + Bounded Pool
+    |                                       |
+    |                                       v
+    |                                   MySQL 8
+    |
+    `-- Socket.IO (/socket.io) ---------> Chat de soporte (auth por paquete) -> MySQL 8
 ```
-
-Las reglas de cálculo que deben coincidir entre frontend y backend viven en `shared/`, evitando que una cotización se calcule de forma diferente en cada lado.
 
 ## Estructura del repositorio
 
 ```text
 business-control/
-|-- frontend/                 # Aplicación React: backoffice y portal
-|   |-- src/actionsAPI/       # Operaciones GraphQL y REST
-|   |-- src/components/       # Componentes reutilizables y controles de acceso
-|   |-- src/features/         # Módulos frontend en proceso de consolidación
-|   |-- src/pages/home/       # Pantallas del backoffice
+|-- frontend/                 # Aplicación React 18: backoffice y portal
+|   |-- src/actionsAPI/       # Operaciones GraphQL y REST por dominio
+|   |-- src/components/       # Componentes reutilizables, layout y gates de acceso
+|   |-- src/context/          # AuthContext, ThemeContext y NotificationContext
+|   |-- src/features/         # Dominio frontend extraído (ej. quotes)
+|   |-- src/hooks/            # Hooks transversales (borradores persistentes, etc.)
+|   |-- src/pages/auth/       # Login, registro (MasterPasswordGate) y roles
+|   |-- src/pages/home/       # Pantallas del backoffice divididas por módulo
 |   |-- src/pages/portal/     # Pantallas del portal de contactos
-|   |-- src/services/         # Clientes y servicios transversales
-|   `-- src/utils/            # Exportaciones, formato y utilidades
+|   |-- src/services/         # Sesión en memoria, transporte HTTP, CSRF y caché por sesión
+|   |-- src/utils/            # GraphQL client, Socket.IO, PDF, Excel y utilidades
+|   |-- src/routes.jsx        # Mapa de navegación, lazy loading y control de roles
+|   `-- nginx.conf            # Proxy inverso same-origin para Docker
 |-- backend/
-|   |-- src/graphql/          # Schema, resolvers, policies y DataLoaders
-|   |-- src/modules/          # Casos de uso agrupados por dominio
-|   |-- src/repositories/     # Persistencia MySQL
-|   |-- src/routes/           # Endpoints REST de clientes y contactos
-|   |-- src/services/         # PDF, correo e integraciones
-|   |-- src/chat/             # Gateway Socket.IO
-|   |-- src/migrations/       # Ejecutor de migraciones
-|   `-- sql/                  # Baseline, migraciones y datos de demostración
-|-- shared/                   # Reglas de precios y validaciones compartidas
+|   |-- src/chat/             # Gateway Socket.IO, auth por paquete, acceso y handlers
+|   |-- src/config/           # Validación de entorno, bounded pool y métricas DB
+|   |-- src/diagnostics/      # Diagnóstico SQL opt-in (dbPerformance.js)
+|   |-- src/errors/           # Errores tipados de aplicación y correo
+|   |-- src/graphql/          # Schema, resolvers, políticas, DataLoaders y Query Budget
+|   |-- src/middlewares/      # Autenticación de sesiones y autorización REST
+|   |-- src/migrations/       # Ejecutor de migraciones con lock MySQL y checksums SHA-256
+|   |-- src/modules/          # Casos de uso y dominio agrupados por módulo
+|   |-- src/repositories/     # Persistencia MySQL parametrizada
+|   |-- src/routes/           # Endpoints REST dinámicos de clientes y contactos
+|   |-- src/security/         # Sesiones MySQL, CSRF, rate limiter y proxies confiables
+|   |-- src/server/           # Construcción de Express 5 y Apollo Server 5
+|   |-- src/services/         # Email Outbox, cola PDF, Excel/columnas dinámicas y fulfillment
+|   `-- sql/                  # Baseline, migraciones (001–029) y seeds de demostración
+|-- shared/                   # Reglas compartidas: quotePricingRules, salesSummary, validation
 |-- tests/                    # Pruebas end-to-end con Playwright
-|-- docs/                     # Manual técnico extendido
-|-- docker-compose.yml        # MySQL, backend y frontend
+|-- docs/                     # Manual técnico y guías de seguridad, correo, PDF y rendimiento
+|-- docker-compose.yml        # MySQL 8, backend y frontend (Nginx)
 `-- .github/workflows/        # Quality Gate de CI
 ```
 
@@ -116,7 +142,7 @@ Docker Compose reúne MySQL, backend y frontend en un solo entorno.
 - Puertos disponibles: `80`, `4000` y `3307`, o sus equivalentes configurados.
 
 > [!IMPORTANT]
-> El `baseline.sql` actual combina algunas columnas `client_id NOT NULL` con claves foráneas `ON DELETE SET NULL`. MySQL rechaza esa combinación al crear una base vacía. El entorno Docker funciona con un volumen compatible ya inicializado, pero el bootstrap desde cero requiere corregir primero el baseline. Esta limitación se documenta para no presentar la instalación limpia como reproducible mientras siga pendiente.
+> Las columnas `client_id` de servicios, cotizaciones y ventas permiten `NULL`, en concordancia con sus relaciones `ON DELETE SET NULL`. La instalación completa desde cero debe validarse contra MySQL antes de desplegar. Docker Compose sigue siendo una configuración local, no una configuración segura de producción. Consulta el [estado de las mejoras](docs/HARDENING_PROGRESS.md).
 
 ### 1. Preparar las variables
 
@@ -132,7 +158,13 @@ Bash:
 cp .env.docker .env
 ```
 
-Antes de iniciar, edita `.env` y reemplaza las claves y contraseñas de ejemplo. En especial, configura valores seguros para `MYSQL_ROOT_PASSWORD`, `JWT_SECRET` y `MASTER_PASSWORD`.
+Antes de iniciar, edita `.env` y reemplaza las claves y contraseñas de ejemplo. Como `docker-compose.yml` ejecuta el backend con `NODE_ENV=production`, `validateEnv()` exige además:
+
+- `MYSQL_ROOT_PASSWORD` y `MASTER_PASSWORD`.
+- `JWT_SECRET` (y opcionalmente `SESSION_CSRF_SECRET`) de al menos **32 caracteres**.
+- `EMAIL_OUTBOX_KEY` de exactamente **64 caracteres hexadecimales**.
+- `SMTP_USER`, `SMTP_PASS` y `ZEROBOUNCE_API_KEY`.
+- `VITE_API_URL=/graphql` (recomendado con Docker/Nginx para mantener el mismo origen y cookies `SameSite=Strict`).
 
 ### 2. Construir e iniciar
 
@@ -140,7 +172,7 @@ Antes de iniciar, edita `.env` y reemplaza las claves y contraseñas de ejemplo.
 docker compose up -d --build
 ```
 
-Cuando el volumen está vacío, MySQL intenta crear el esquema desde `backend/sql/baseline.sql`; ten en cuenta la limitación indicada arriba. El backend ejecuta las migraciones pendientes porque el contenedor define `RUN_MIGRATIONS=true`.
+Cuando el volumen está vacío, MySQL intenta crear el esquema desde `backend/sql/baseline.sql`. El backend ejecuta las migraciones pendientes porque el contenedor define `RUN_MIGRATIONS=true`.
 
 Servicios disponibles con los puertos predeterminados:
 
@@ -193,6 +225,9 @@ corepack prepare pnpm@11.1.1 --activate
 pnpm install --frozen-lockfile
 ```
 
+> [!NOTE]
+> `pnpm-workspace.yaml` aplica endurecimiento de cadena de suministro (`strictDepBuilds: true`, `minimumReleaseAge: 4320` minutos / 72 horas y bloqueo explícito de scripts de compilación en `allowBuilds`). Si agregas una dependencia recién publicada o que requiera compilar binarios nativos, deberás autorizarla explícitamente allí.
+
 ### 2. Configurar el backend
 
 PowerShell:
@@ -223,7 +258,7 @@ CORS_ORIGIN=http://localhost:5173
 RUN_MIGRATIONS=true
 ```
 
-Para correo y validación de direcciones agrega, cuando correspondan, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` y `ZEROBOUNCE_API_KEY`.
+Para correo y validación de direcciones agrega `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` y `ZEROBOUNCE_API_KEY`. La cola de correo requiere además `EMAIL_OUTBOX_KEY` (64 caracteres hexadecimales), las migraciones 026–028 y al menos una instancia con `EMAIL_WORKER_ENABLED=true`. Consulta la [activación y recuperación de correo](docs/EMAIL_DELIVERY.md) antes de habilitarla.
 
 ### 3. Configurar el frontend
 
@@ -259,9 +294,9 @@ Con una base MySQL que ya tenga un esquema compatible, configura la conexión y 
 pnpm --dir backend migrate
 ```
 
-La tabla `schema_migrations` registra cada archivo aplicado desde `backend/sql/migrations/`.
+La tabla `schema_migrations` registra cada archivo aplicado desde `backend/sql/migrations/`, su checksum y su estado. El ejecutor bloquea ejecuciones simultaneas y detiene archivos modificados o intentos incompletos. Las instalaciones con el historial antiguo requieren una revision y adopcion explicita de checksums antes de aplicar nuevos archivos: consulta [migraciones verificables](docs/DATABASE_MIGRATIONS.md).
 
-No importes el baseline actual en una base vacía sin resolver antes la incompatibilidad descrita en [Solución de problemas](#mysql-rechaza-el-baseline-en-una-base-vacía).
+Importa el baseline solamente en una base nueva y seleccionada explícitamente. Para verificar baseline y migraciones sin usar la base habitual, utiliza el [entorno de pruebas aislado](docs/HARDENING_PROGRESS.md#pruebas-con-mysql).
 
 ### 5. Iniciar frontend y backend
 
@@ -285,20 +320,36 @@ Abre `http://localhost:5173`. El backend quedará disponible en `http://localhos
 
 | Variable                        | Uso                                               | Requerida                  |
 | ------------------------------- | ------------------------------------------------- | -------------------------- |
+| `NODE_ENV`                      | Modo de ejecución (`development`, `test`, `production`); activa validaciones estrictas, CSP, TLS y desactiva introspección GraphQL | No, usa `development` |
 | `PORT`                          | Puerto HTTP/HTTPS del backend                     | No, usa `4000`             |
 | `MYSQL_HOST`                    | Host de MySQL                                     | Sí                         |
 | `MYSQL_PORT`                    | Puerto de MySQL                                   | No, usa `3306`             |
 | `MYSQL_USER`                    | Usuario de MySQL                                  | Sí                         |
 | `MYSQL_PASSWORD`                | Contraseña de MySQL                               | Según el servidor          |
 | `MYSQL_DATABASE`                | Base de datos principal                           | Sí                         |
-| `JWT_SECRET`                    | Firma de tokens del sistema                       | Sí en producción           |
+| `MYSQL_CONNECTION_LIMIT`        | Límite de conexiones simultáneas del pool         | No, usa `10`               |
+| `MYSQL_QUEUE_LIMIT`             | Máximo de peticiones esperando conexión           | No, usa `50`               |
+| `MYSQL_ACQUIRE_TIMEOUT_MS`      | Tiempo máximo esperando conexión (ms)             | No, usa `3000`             |
+| `MYSQL_CONNECT_TIMEOUT_MS`      | Timeout de apertura de conexión MySQL (ms)        | No, usa `10000`            |
+| `MYSQL_METRICS_LOG_INTERVAL_MS` | Intervalo de log de métricas del pool (`0` = off) | No, usa `0`                |
+| `DB_DIAGNOSTICS_ENABLED`        | Habilita CLI de diagnóstico SQL (`db:diagnose`)   | No (`true` opt-in)         |
+| `DB_DIAGNOSTICS_*`              | Conexión dedicada para `db:diagnose` (`HOST`, `PORT`, `USER`, `PASSWORD`, `DATABASE`); no carga `.env` ni recurre a `MYSQL_*` | Sí al ejecutar `db:diagnose` |
+| `JWT_SECRET`                    | Firma de tokens de propósito restringido (≥32 caracteres en prod si sirve de respaldo CSRF) | Sí en producción |
 | `JWT_EXPIRES_IN`                | Vigencia de los tokens                            | No, usa `7d`               |
+| `SESSION_CSRF_SECRET`           | Firma de la protección CSRF previa al acceso (≥32 caracteres en producción) | Preferir clave independiente; respaldo `JWT_SECRET` |
+| `SESSION_TTL_MS`                | Vigencia absoluta de sesiones (`60000`–`604800000` ms) | No, usa siete días (`604800000`) |
+| `SESSION_COOKIE_SECURE`         | Cookies Secure fuera de producción                | Producción siempre usa Secure |
 | `MASTER_PASSWORD`               | Acceso protegido a registro y gestión sensible    | Sí en producción           |
+| `TRUSTED_PROXY_CIDRS`            | IP/CIDR de proxies confiables para identificar al cliente | Solo detrás de proxies verificados |
 | `CORS_ORIGIN`                   | Origen permitido para el frontend                 | Sí                         |
 | `RUN_MIGRATIONS`                | Ejecuta migraciones al iniciar cuando vale `true` | No                         |
 | `SMTP_HOST`, `SMTP_PORT`        | Servidor de correo                                | Para envío de correo       |
 | `SMTP_USER`, `SMTP_PASS`        | Credenciales SMTP                                 | Sí en producción           |
+| `EMAIL_OUTBOX_KEY`             | Clave estable para cifrado e identidad de correos (64 caracteres hexadecimales) | Sí para correo; obligatoria en producción |
+| `EMAIL_WORKER_ENABLED`         | Procesa correos pendientes cuando vale `true`      | Activar en al menos una instancia |
+| `PORTAL_URL`                   | URL pública del frontend para enlaces de acceso   | Para correo del portal     |
 | `ZEROBOUNCE_API_KEY`            | Validación externa de correos                     | Sí en producción           |
+| `PUPPETEER_EXECUTABLE_PATH`     | Ruta al binario local/contenedor de Chromium      | No (definida en Docker)    |
 | `LOG_LEVEL`                     | Nivel del logger                                  | No, usa `info`             |
 | `SSL_KEY_PATH`, `SSL_CERT_PATH` | TLS directo desde Node                            | Solo si Node termina HTTPS |
 | `ALLOW_UNSECURE_HTTP`           | Permite HTTP de producción detrás de un proxy TLS | Solo en ese escenario      |
@@ -309,7 +360,17 @@ El backend también acepta `ZERO_BOUNCE_API_KEY` como alias de `ZEROBOUNCE_API_K
 
 | Variable       | Uso                                                                            |
 | -------------- | ------------------------------------------------------------------------------ |
-| `VITE_API_URL` | URL completa del endpoint GraphQL, por ejemplo `http://localhost:4000/graphql` |
+| `VITE_API_URL` | Endpoint GraphQL: URL absoluta en desarrollo o `/graphql` en el mismo origen público |
+
+### Pruebas de integración y E2E
+
+| Variable                   | Uso                                                                                       |
+| -------------------------- | ----------------------------------------------------------------------------------------- |
+| `MYSQL_TEST_DATABASE`      | Nombre de base desechable; **debe** empezar con `test_` o terminar con `_test`            |
+| `PLAYWRIGHT_START_SERVERS` | Inicia automáticamente backend y Vite durante Playwright cuando vale `true`               |
+| `E2E_USE_TEST_DATABASE`    | Conecta el entorno E2E a `MYSQL_TEST_DATABASE`                                            |
+| `E2E_BASE_URL`, `E2E_API_URL` | Sobrescriben URLs del frontend y GraphQL durante ejecuciones E2E                       |
+| `E2E_BACKEND_PORT`, `E2E_FRONTEND_PORT` | Puertos dedicados cuando Playwright levanta sus propios servidores           |
 
 ### Docker Compose
 
@@ -325,60 +386,94 @@ Ejecuta estos comandos desde la raíz del repositorio.
 | `pnpm dev:backend`         | Inicia el backend con Nodemon                      |
 | `pnpm build`               | Genera el build de producción del frontend         |
 | `pnpm lint`                | Ejecuta ESLint en el repositorio                   |
-| `pnpm test`                | Ejecuta pruebas compartidas, frontend y backend    |
-| `pnpm test:unit`           | Pruebas de reglas compartidas con Node Test Runner |
+| `pnpm lint:fix`            | Ejecuta ESLint intentando corregir errores         |
+| `pnpm test`                | Pruebas compartidas, frontend y backend sin MySQL  |
+| `pnpm test:unit`           | Reglas compartidas y backend con red bloqueada     |
 | `pnpm test:frontend`       | Pruebas frontend con Vitest y jsdom                |
-| `pnpm test:integration`    | Suite del backend                                  |
+| `pnpm test:frontend:watch` | Pruebas frontend en modo watch                     |
+| `pnpm test:integration`    | Alias de la integración explícita con MySQL de prueba |
 | `pnpm test:integration:db` | Integración explícita contra MySQL de prueba       |
 | `pnpm test:e2e`            | Pruebas Playwright                                 |
+| `pnpm test:e2e:ui`         | Interfaz interactiva de Playwright                 |
+| `pnpm test:e2e:real`       | Flujo E2E real levantando backend y BD desechable  |
 | `pnpm test:coverage`       | Cobertura frontend en `coverage/frontend/`         |
 | `pnpm test:ci`             | Unitarias, frontend, backend y build               |
 
+Comandos operativos del backend:
+
+| Comando                           | Descripción                                                       |
+| --------------------------------- | ----------------------------------------------------------------- |
+| `pnpm --dir backend migrate`      | Aplica migraciones SQL pendientes con bloqueo y checksums SHA-256 |
+| `pnpm --dir backend email:verify` | Verifica el estado y reconciliación de la cola de correo          |
+| `pnpm --dir backend db:diagnose`  | Diagnóstico SQL (`performance_schema` y `EXPLAIN`, opt-in)        |
+
 Las pruebas E2E pueden iniciar sus propios servidores configurando `PLAYWRIGHT_START_SERVERS=true`. Consulta `playwright.config.js` para las variables de base de datos y URLs de prueba.
+
+La integración y el E2E real exigen `MYSQL_TEST_DATABASE`, `MYSQL_HOST` y `MYSQL_USER` explícitos; no cargan `backend/.env`. Recrean las tablas de la base desechable seleccionada. No uses una base con datos que necesites conservar. Las pruebas normales (`pnpm test`) no ejecutan ese proceso.
 
 ## Base de datos
 
-La persistencia se organiza alrededor de estos grupos:
+La persistencia en MySQL 8 (24 tablas activas tras las migraciones `001`–`029`: 23 de negocio y seguridad más `schema_migrations`) se organiza alrededor de estos grupos:
 
-- Usuarios, roles y borradores.
-- Clientes, columnas dinámicas y contactos.
+- Usuarios, roles, borradores (`form_drafts`) y control de esquema (`schema_migrations`).
+- Sesiones revocables (`auth_sessions`) y contadores compartidos de autenticación (`auth_attempt_windows`).
+- Clientes, columnas dinámicas (`clients_column_meta`) y contactos (`client_contacts`).
 - Productos, categorías, precios e historial de actualizaciones.
 - Cotizaciones, partidas y estados de respuesta.
-- Ventas y partidas de venta.
-- Productos asignados y servicios.
-- Conversaciones y mensajes de soporte.
+- Ventas y partidas de venta (`sale_items.quote_item_id` único para evitar vender una partida dos veces).
+- Productos asignados (`contact_products`, `client_products`) y servicios (`services`).
+- Conversaciones y mensajes inmutables de soporte (`support_conversations`, `support_messages`).
+- Cola de correo saliente cifrada e intenciones idempotentes (`email_outbox`, `email_outbox_intents`).
+
+> [!NOTE]
+> El módulo histórico de pólizas (`policies` / tipo `POLICY`) fue retirado en la migración `025_remove_business_policies.sql`.
+
+Reglas de eliminación y conservación:
+
+- **Contactos (backoffice):** desactivación lógica (`is_active = 0`, `has_portal_access = 0`).
+- **Clientes (backoffice):** borrado físico tras copiar snapshots de nombres en cotizaciones/ventas y revocar sesiones del portal.
+- **Cotizaciones y ventas (backoffice vs portal):** desde backoffice es borrado físico (bloqueado en cotizaciones que ya tienen venta); desde el portal solo oculta el registro al contacto (`is_deleted_portal = 1`).
+- **Mensajes de soporte:** inmutables (`ON DELETE RESTRICT`).
 
 Archivos principales:
 
-- `backend/sql/baseline.sql`: esquema inicial; actualmente tiene una incompatibilidad documentada más abajo.
-- `backend/sql/migrations/`: cambios incrementales versionados.
+- `backend/sql/baseline.sql`: esquema inicial para una base nueva.
+- `backend/sql/migrations/`: cambios incrementales versionados (`001`–`029`).
 - `backend/sql/seeds.sql`: datos de demostración para desarrollo.
 
 No edites una base compartida manualmente para simular una migración. Agrega un archivo SQL nuevo y ejecuta `pnpm --dir backend migrate`.
 
 ## API e integraciones
 
-- **GraphQL:** interfaz principal para autenticación, roles, productos, categorías, cotizaciones, ventas, clientes, contactos y borradores.
-- **REST:** operaciones dinámicas de clientes y contactos bajo `/api/clients` y `/api/contacts`.
-- **Socket.IO:** conversaciones de soporte en tiempo real.
-- **PDF:** cotizaciones renderizadas en backend con Puppeteer y reportes tabulares generados en frontend con jsPDF.
-- **Excel:** exportaciones con ExcelJS e importaciones con SheetJS.
-- **Correo:** envío SMTP con Nodemailer y validación con ZeroBounce; ambos requieren credenciales en producción.
+- **GraphQL (`/graphql`):** interfaz principal para autenticación, roles, productos, categorías, cotizaciones, ventas (incluyendo paginación por snapshot `salesPage` y facetas), clientes, contactos y borradores. Protegida por `depthLimit(10)`, límite de documento (64 KB), presupuesto de consultas (`queryBudgetPlugin`) y DataLoaders contra N+1.
+- **REST (`/api/*`, `/auth/*`, `/health`):**
+  - `/api/clients` y `/api/contacts`: operaciones dinámicas de clientes y contactos (soporta columnas agregadas en tiempo de ejecución vía `ALTER TABLE` e importación masiva desde Excel/Drive).
+  - `/auth/session`, `/auth/csrf` y `/auth/logout`: ciclo HTTP de sesiones `HttpOnly` y tokens CSRF.
+  - `/health`: comprobación básica de estado del servidor.
+- **Socket.IO (`/socket.io`):** conversaciones de soporte en tiempo real con autenticación por cookie `HttpOnly`, revalidación en cada evento y desconexión al revocar la sesión.
+- **PDF y Word:** cotizaciones renderizadas en backend con Puppeteer (capacidad acotada: 2 concurrentes, cola de 8), reportes tabulares en frontend con jsPDF/AutoTable y exportación documental de ventas a PDF (`html2canvas` + jsPDF) y Word (`.doc`). Consulta los [límites y errores del generador](docs/PDF_CAPACITY.md).
+- **Excel:** exportaciones con ExcelJS e importaciones con SheetJS (`xlsx`).
+- **Correo:** cola MySQL cifrada, worker y transporte SMTP con Nodemailer; validación de direcciones con ZeroBounce. Cotizaciones, ventas y acceso al portal distinguen pendientes, aceptación y resultados inciertos, sin inventar fechas ni reenviar automáticamente ante ambigüedad. Consulta la [activación, recuperación y límites](docs/EMAIL_DELIVERY.md).
 
 El contrato GraphQL completo está en [`backend/src/graphql/schema.graphql`](backend/src/graphql/schema.graphql).
 
 ## Seguridad
 
-El proyecto incluye JWT, hash de contraseñas con bcrypt, autorización por roles, políticas para recursos, middleware de autenticación, Helmet, CORS configurable, cookies endurecidas cuando se utilizan y bloqueo de HTTP plano en producción salvo que exista un proxy HTTPS.
+El proyecto incluye sesiones revocables en MySQL, cookies HttpOnly/Secure/SameSite, protección CSRF, hash de contraseñas con bcrypt, autorización por roles, políticas para recursos, Helmet y CORS configurable. JWT permanece para capacidades de propósito restringido, no para guardar sesiones de login en el navegador.
+
+La administración de usuarios y roles se autoriza en el servidor mediante una sesión administrativa o un permiso temporal de 15 minutos emitido al verificar la contraseña maestra. Los enlaces de recuperación del portal duran 15 minutos, se invalidan después de cambiar la contraseña y no sirven para iniciar sesión. El chat verifica la propiedad de las conversaciones y desconecta sesiones revocadas, incluso inactivas; entre procesos la propagación usa comprobaciones periódicas. Consulta el [contrato, activación y límites de sesiones](docs/SESSION_SECURITY.md), incluida la migración 029 y el requisito de HTTPS.
+
+Las operaciones de autenticación tienen contadores MySQL compartidos por origen y destinatario, incluso al agruparlas mediante aliases GraphQL. Un rechazo informa el tiempo de espera sin cerrar la sesión. GraphQL también limita costo, tamaño y resultados sin truncarlos silenciosamente. Consulta los [límites y configuración de proxies](docs/AUTH_RATE_LIMITING.md).
 
 Antes de desplegar:
 
-1. Sustituye todas las credenciales y claves de demostración.
-2. Usa un `JWT_SECRET` largo y aleatorio.
-3. Configura HTTPS directo o mediante un proxy inverso.
-4. Restringe `CORS_ORIGIN` al dominio real.
-5. No cargues `backend/sql/seeds.sql` en producción.
-6. Mantén `.env` fuera del control de versiones.
+1. Sustituye todas las credenciales y claves de demostración (`MASTER_PASSWORD`, `MYSQL_PASSWORD`, SMTP y ZeroBounce).
+2. Configura `JWT_SECRET` y `SESSION_CSRF_SECRET` independientes (mínimo 32 caracteres aleatorios) y `EMAIL_OUTBOX_KEY` (64 caracteres hexadecimales).
+3. Configura HTTPS directo o mediante un proxy inverso verificando `TRUSTED_PROXY_CIDRS`.
+4. Restringe `CORS_ORIGIN` y `PORTAL_URL` al dominio real.
+5. Adopta/verifica checksums de migraciones (`001`–`029`) sobre un respaldo probado y activa `EMAIL_WORKER_ENABLED=true` en al menos una instancia.
+6. No cargues `backend/sql/seeds.sql` en producción y usa un usuario MySQL con privilegios mínimos.
+7. Mantén `.env` fuera del control de versiones.
 
 Estas medidas reducen riesgos, pero no sustituyen una auditoría de seguridad del entorno final.
 
@@ -390,10 +485,10 @@ La canalización valida:
 
 1. Instalación reproducible con `pnpm install --frozen-lockfile`.
 2. ESLint.
-3. Pruebas compartidas y frontend.
+3. Pruebas compartidas, backend aislado y frontend.
 4. Cobertura con Vitest.
 5. MySQL de integración.
-6. Pruebas backend.
+6. Pruebas de integración backend con baseline y migraciones sobre una base desechable.
 7. Build de producción.
 8. Smoke tests E2E con Playwright y Chromium.
 
@@ -416,21 +511,32 @@ pnpm --dir frontend dev --force
 
 ### MySQL rechaza el baseline en una base vacía
 
-El baseline actual define algunas columnas `client_id` como `NOT NULL` y, al mismo tiempo, configura sus claves foráneas con `ON DELETE SET NULL`. MySQL no permite esa combinación, por lo que una inicialización completamente nueva puede detenerse antes de ejecutar las migraciones.
-
-La corrección pendiente consiste en alinear esas columnas con las relaciones definidas en `backend/sql/migrations/022_soft_delete_clients.sql` y volver a validar el bootstrap sobre un volumen vacío. No se recomienda resolverlo con cambios manuales en una base compartida.
+Las columnas `client_id` de `services`, `quotes` y `sales` ya se alinearon con `ON DELETE SET NULL`. Si persiste el error, comprueba que usas el baseline actualizado y que seleccionaste la base de destino. La prueba de instalación debe hacerse sobre una base desechable, nunca recreando las tablas de una base compartida.
 
 ### El PDF no encuentra Chromium
 
 Docker ya incluye Chromium. En ejecución local, configura `PUPPETEER_EXECUTABLE_PATH` si Puppeteer no puede localizar un navegador compatible.
 
+### Respuestas `No autenticado` o errores CSRF en local
+
+- Comprueba que `CORS_ORIGIN` en `backend/.env` coincida exactamente con el origen donde abres el navegador (por ejemplo `http://localhost:5173`, sin barra final).
+- Sobre HTTP local, mantén `SESSION_COOKIE_SECURE=false`; con `true` el navegador descartará las cookies `Secure`.
+- Si cambiaste contraseña, rol o estado activo del usuario/contacto, `credential_binding` invalida la sesión previa automáticamente y debes volver a iniciar sesión.
+
 ### Los correos no se envían
 
-Revisa las variables SMTP y las restricciones del proveedor. En producción, el backend exige credenciales SMTP válidas.
+Revisa SMTP, `EMAIL_OUTBOX_KEY`, migraciones 026–028 y `EMAIL_WORKER_ENABLED`. Con el worker desactivado se guardan pendientes, pero no se envían. Un resultado incierto requiere verificación; no lo reenvíes a ciegas. Consulta la [guía de correo](docs/EMAIL_DELIVERY.md).
 
 ## Documentación adicional
 
-- [`docs/MANUAL_COMPLETO.md`](docs/MANUAL_COMPLETO.md): recorrido técnico y funcional extendido.
+- [`docs/HARDENING_PROGRESS.md`](docs/HARDENING_PROGRESS.md): mejoras aplicadas (etapas 1–8), verificación, punto de regreso y pendientes de producción.
+- [`docs/SESSION_SECURITY.md`](docs/SESSION_SECURITY.md): cookies `HttpOnly`, CSRF, revocación, proxy y presupuestos GraphQL.
+- [`docs/AUTH_RATE_LIMITING.md`](docs/AUTH_RATE_LIMITING.md): límites compartidos de intentos de autenticación y configuración de proxies.
+- [`docs/DATABASE_MIGRATIONS.md`](docs/DATABASE_MIGRATIONS.md): migraciones verificables con lock MySQL, checksums SHA-256 y adopción de historial antiguo.
+- [`docs/EMAIL_DELIVERY.md`](docs/EMAIL_DELIVERY.md): cola durable cifrada de correo, confirmación SMTP y recuperación.
+- [`docs/PDF_CAPACITY.md`](docs/PDF_CAPACITY.md): capacidad acotada de Puppeteer, colas y manejo de errores.
+- [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md): paginación de ventas, caché por sesión, límites del pool y mediciones de rendimiento.
+- [`docs/MANUAL_COMPLETO.md`](docs/MANUAL_COMPLETO.md): recorrido funcional, técnico y operativo extendido del sistema.
 - [`backend/src/graphql/schema.graphql`](backend/src/graphql/schema.graphql): contrato GraphQL.
 - [`backend/sql/baseline.sql`](backend/sql/baseline.sql): esquema de base de datos.
 - [`playwright.config.js`](playwright.config.js): configuración E2E.
@@ -438,4 +544,4 @@ Revisa las variables SMTP y las restricciones del proveedor. En producción, el 
 
 ## Estado del proyecto
 
-Business Control está en desarrollo activo. Cuenta con flujos funcionales de backoffice y portal, pruebas automatizadas, CI y despliegue reproducible con Docker. La arquitectura se está consolidando gradualmente por dominios; los cambios nuevos deben respetar los módulos existentes, mantener las reglas de negocio compartidas y evitar reescrituras masivas sin cobertura.
+Business Control está en desarrollo activo. Cuenta con flujos de backoffice y portal, pruebas automatizadas, CI y configuración Docker para desarrollo. La arquitectura se está consolidando gradualmente por dominios; los cambios nuevos deben respetar los módulos existentes, mantener las reglas de negocio compartidas y evitar reescrituras masivas sin cobertura. Los requisitos de producción y las comprobaciones todavía pendientes están documentados en el estado de las mejoras.

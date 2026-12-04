@@ -7,6 +7,42 @@ export const DEFAULT_VISIBLE_CLIENT_COLUMNS = [
   "celular",
 ];
 
+export const STANDARD_CLIENT_DETAIL_COLUMNS = [
+  "ciudad",
+  "telefono",
+  "email2",
+  "codigo_postal",
+];
+
+export const SYSTEM_CLIENT_COLUMNS = [
+  "id",
+  "created_at",
+  "updated_at",
+  "created_by_user_id",
+  "portal_password_hash",
+  "has_client_portal_access",
+  "has_portal_access",
+  "is_active",
+  "is_deleted",
+  "deleted_at",
+  "nombre_completo",
+  "full_name",
+  "correo_electronico",
+  "puesto",
+  "position_title",
+];
+
+export const DEFAULT_CLIENT_COLUMN_LABELS = {
+  business_name: "Razón Social",
+  rfc: "RFC",
+  email1: "Correo Principal",
+  email2: "Correo Secundario",
+  celular: "Celular",
+  telefono: "Teléfono",
+  codigo_postal: "Código Postal",
+  ciudad: "Ciudad",
+};
+
 export const FIXED_MAIN_COLUMNS_COUNT = 4;
 
 export const QUICK_FILTER_FIELDS = [

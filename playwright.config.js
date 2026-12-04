@@ -94,7 +94,7 @@ export default defineConfig({
             CORS_ORIGIN: e2eFrontendUrl,
             JWT_SECRET: process.env.JWT_SECRET || 'e2e-test-secret',
             MYSQL_DATABASE: useTestDatabase
-              ? (process.env.MYSQL_TEST_DATABASE || 'business_control_test')
+              ? (process.env.MYSQL_TEST_DATABASE || '')
               : process.env.MYSQL_DATABASE || '',
           },
         },

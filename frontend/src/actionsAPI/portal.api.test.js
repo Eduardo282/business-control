@@ -19,7 +19,42 @@ import {
   listPortalQuotesApi,
   rejectPortalQuoteApi,
   requestQuoteApi,
+  changePortalPasswordApi,
+  loginContactApi,
 } from "./portal.api.js";
+import { clearSession, getSessionSnapshot, hydrateSession } from "../services/session";
+import { portalAxiosClient } from "./portalAxiosClient";
+
+describe("portal cookie authentication", () => {
+  beforeEach(() => { gqlMock.mockReset(); clearSession("admin"); clearSession("portal"); });
+  it("hydrates the portal scope without selecting or storing a login token", async () => {
+    const result = { contact: { id: "7" }, csrf_token: "csrf-portal", expires_at: "2026-10-01", session_id: "portal-id" };
+    gqlMock.mockResolvedValueOnce({ loginContact: result });
+    expect(await loginContactApi("contact@example.test", "password")).toEqual(result);
+    expect(gqlMock.mock.calls[0][0]).not.toMatch(/\btoken\b/);
+    expect(gqlMock.mock.calls[0][2]).toBe(portalAxiosClient);
+    expect(getSessionSnapshot("portal").sessionId).toBe("portal-id");
+    expect(sessionStorage.getItem("bc_portal_token")).toBeNull();
+    expect(getSessionSnapshot("admin").sessionId).toBeNull();
+  });
+  it("successful password change immediately clears portal identity and preserves admin", async () => {
+    for (const kind of ["admin", "portal"]) hydrateSession(kind, { sessionId: kind, user: { id: "7" }, csrfToken: `csrf-${kind}`, expiresAt: "2026-10-01" });
+    gqlMock.mockResolvedValueOnce({ changePortalPassword: true });
+    expect(await changePortalPasswordApi("7", "old-password", "new-password")).toBe(true);
+    expect(getSessionSnapshot("portal").sessionId).toBeNull();
+    expect(getSessionSnapshot("admin").sessionId).toBe("admin");
+  });
+  it("an old password-change response cannot clear a newer portal login", async () => {
+    hydrateSession("portal", { sessionId: "old", user: { id: "7" }, csrfToken: "csrf-old", expiresAt: "2026-10-01" });
+    let resolve;
+    gqlMock.mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    const pending = changePortalPasswordApi("7", "old-password", "new-password");
+    hydrateSession("portal", { sessionId: "new", user: { id: "7" }, csrfToken: "csrf-new", expiresAt: "2026-10-01" });
+    resolve({ changePortalPassword: true });
+    await expect(pending).rejects.toMatchObject({ code: "SESSION_CHANGED" });
+    expect(getSessionSnapshot("portal").sessionId).toBe("new");
+  });
+});
 
 describe("listPortalQuotesApi", () => {
   beforeEach(() => {

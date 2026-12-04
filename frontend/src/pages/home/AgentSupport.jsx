@@ -1,9 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { getSocket } from "../../utils/socketManager.js";
+import { playNotificationTone } from "../../utils/notificationSound.js";
+import { useSessionIdentity } from "../../hooks/useSessionIdentity";
 import { logger } from "../../services/logger";
 import { Headphones, MessageCircle, Send, Clock, User, X, CheckCircle, Inbox, Mail, AlertCircle } from "@icons";
 
 export default function AgentSupport() {
+  const session = useSessionIdentity("admin");
   const [socket, setSocket] = useState(null);
   const [connected, setConnected] = useState(false);
   const [waitingQueue, setWaitingQueue] = useState([]);
@@ -49,9 +52,7 @@ export default function AgentSupport() {
   }, []);
 
   useEffect(() => {
-    const token = localStorage.getItem("bc_token");
-    if (!token) return;
-    const s = getSocket(token);
+    const s = getSocket("admin", session);
     if (!s) return;
 
     if (s.connected) {
@@ -60,10 +61,11 @@ export default function AgentSupport() {
     }
 
     const onConnect = () => { setConnected(true); s.emit("queue:list"); };
-    const onDisconnect = () => { setConnected(false); addToast("Conexión perdida. ReConectando…", "warn"); };
+    const onDisconnect = () => { setConnected(false); if (!s.sessionRevoked) addToast("Conexión perdida. ReConectando…", "warn"); };
     const onQueueUpdate = (q) => setWaitingQueue(q);
     const onAgentActive = (a) => setActiveChats(a);
     const onConvCreated = ({ conversation: conv, messages: msgs }) => {
+      selectedConvIdRef.current = conv.id;
       setCurrentConv(conv); setMessages(msgs || []); setSelectedConvId(conv.id);
       setWaitingQueue((p) => p.filter((c) => c.id !== conv.id));
       setActiveChats((p) => p.some((c) => c.id === conv.id) ? p : [conv, ...p]);
@@ -74,16 +76,16 @@ export default function AgentSupport() {
       setActiveChats((p) => p.some((c) => c.id === conv.id) ? p : [conv, ...p]);
     };
     const onMessageNew = (msg) => {
-      setMessages((p) => p.some((m) => m.id === msg.id) ? p : [...p, msg]);
-      setRemoteTyping(false); setSeen(false);
+      // Only the open conversation may receive messages; other chats must not leak into it.
+      const isSelected = selectedConvIdRef.current != null &&
+        String(msg.conversation_id) === String(selectedConvIdRef.current);
+      if (isSelected) {
+        setMessages((p) => p.some((m) => m.id === msg.id) ? p : [...p, msg]);
+        setRemoteTyping(false); setSeen(false);
+      }
       if (msg.sender_type === "CLIENT") {
         try {
-          const ctx = new (window.AudioContext || window.webkitAudioContext)();
-          const osc = ctx.createOscillator(); const gain = ctx.createGain();
-          osc.connect(gain); gain.connect(ctx.destination);
-          osc.frequency.value = 660; osc.type = "sine"; gain.gain.value = 0.08;
-          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-          osc.start(ctx.currentTime); osc.stop(ctx.currentTime + 0.25);
+          playNotificationTone({ frequency: 660, duration: 0.25 });
         } catch (audioError) {
           logger.warn("Unable to play support notification sound", audioError);
         }
@@ -138,7 +140,7 @@ export default function AgentSupport() {
       s.off("messages:seen", onMessagesSeen);
       s.off("error", onError);
     };
-  }, [addToast]);
+  }, [addToast, session]);
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, remoteTyping]);
 
@@ -149,8 +151,8 @@ export default function AgentSupport() {
     }
   }, [messages, socket, selectedConvId]);
 
-  const takeConversation = (conv) => { if (!socket) return; socket.emit("conversation:take", { conversationId: conv.id }); socket.emit("conversation:join", { conversationId: conv.id }); setSelectedConvId(conv.id); setClientOnline(true); };
-  const selectConversation = (conv) => { if (!socket) return; setSelectedConvId(conv.id); setCurrentConv(conv); setClientOnline(true); socket.emit("conversation:join", { conversationId: conv.id }); };
+  const takeConversation = (conv) => { if (!socket) return; selectedConvIdRef.current = conv.id; socket.emit("conversation:take", { conversationId: conv.id }); socket.emit("conversation:join", { conversationId: conv.id }); setSelectedConvId(conv.id); setClientOnline(true); };
+  const selectConversation = (conv) => { if (!socket) return; selectedConvIdRef.current = conv.id; setSelectedConvId(conv.id); setCurrentConv(conv); setClientOnline(true); socket.emit("conversation:join", { conversationId: conv.id }); };
 
   const handleTyping = useCallback(() => {
     if (!socket || !selectedConvId) return;

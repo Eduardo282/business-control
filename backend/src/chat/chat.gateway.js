@@ -1,10 +1,13 @@
 import { Server } from "socket.io";
 import { logger } from "../utils/logger.js";
-import { authMiddleware } from "./chat.auth.js";
+import { createChatAuthMiddleware } from "./chat.auth.js";
+import { allowedOrigins } from "../security/sessionHttp.js";
 import { registerConversationHandlers } from "./handlers/conversation.handlers.js";
 import { registerMessageHandlers } from "./handlers/message.handlers.js";
 import { registerAgentHandlers } from "./handlers/agent.handlers.js";
 import { registerTypingHandlers } from "./handlers/typing.handlers.js";
+import { isChatAgent, normalizeChatId, requireConversationAccess } from "./chat.access.js";
+import { getConversation } from "./chat.service.js";
 
 let io;
 
@@ -24,11 +27,13 @@ function getPresence(convId) {
 }
 
 export function initSocketIO(httpServer, corsOrigin) {
+  const origins = allowedOrigins(corsOrigin);
   io = new Server(httpServer, {
     cors: {
-      origin: corsOrigin,
+      origin: [...origins],
       credentials: true,
     },
+    allowRequest: (req, done) => done(null, origins.has(req.headers.origin)),
     // Performance tuning for thousands of connections
     pingTimeout: 30000,
     pingInterval: 15000,
@@ -37,23 +42,24 @@ export function initSocketIO(httpServer, corsOrigin) {
   });
 
   // ── Authentication middleware ──
-  io.use(authMiddleware);
+  io.use(createChatAuthMiddleware({ origins }));
 
   // ── Connection handler ──
   io.on("connection", (socket) => {
     const user = socket.user;
-    logger.info(`🔌 Socket connected: ${socket.id} (user: ${JSON.stringify(user)})`);
+    logger.info(`Socket connected: ${socket.id}`);
 
     socketConversations.set(socket.id, new Set());
 
     // Auto-join agents to the agents room (portal contacts are NOT agents)
-    const isAgent = user.role && ["ADMIN", "SOPORTE", "VENTAS"].includes(user.role);
+    const isAgent = isChatAgent(user);
     if (isAgent) {
       socket.join("agents");
     }
 
     // Helper: join a conversation room and track presence
     function joinConvRoom(convId) {
+      convId = normalizeChatId(convId);
       socket.join(`conv:${convId}`);
       socketConversations.get(socket.id)?.add(convId);
       const presence = getPresence(convId);
@@ -72,6 +78,7 @@ export function initSocketIO(httpServer, corsOrigin) {
       socketConversations,
       conversationPresence,
       getPresence,
+      authorizeConversation: (id) => requireConversationAccess(user, id, getConversation),
     };
 
     // Register modular handlers
@@ -87,7 +94,8 @@ export function initSocketIO(httpServer, corsOrigin) {
       const convIds = socketConversations.get(socket.id) || new Set();
 
       for (const convId of convIds) {
-        const presence = getPresence(convId);
+        const presence = conversationPresence.get(convId);
+        if (!presence) continue;
         if (isAgent) {
           presence.agents.delete(socket.id);
         } else {
@@ -95,11 +103,12 @@ export function initSocketIO(httpServer, corsOrigin) {
         }
 
         // Notify the room that a participant left
-        socket.to(`conv:${convId}`).emit("user:disconnected", {
+        if ((isAgent ? presence.agents : presence.clients).size === 0) socket.to(`conv:${convId}`).emit("user:disconnected", {
           conversationId: convId,
           isAgent,
           timestamp: new Date().toISOString(),
         });
+        if (!presence.agents.size && !presence.clients.size) conversationPresence.delete(convId);
       }
 
       socketConversations.delete(socket.id);
@@ -109,4 +118,3 @@ export function initSocketIO(httpServer, corsOrigin) {
   logger.info("🔌 Socket.IO initialized for support chat");
   return io;
 }
-

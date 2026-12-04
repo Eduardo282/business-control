@@ -1,18 +1,41 @@
-import { useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { X, Lock, Tag } from "@icons";
 import { updateContactApi } from "../../../actionsAPI/contacts.api";
 import { notificationService } from "../../../services/notificationService";
+import { emailNotice, getEmailDeliveryApi, getPortalAccessEmailDeliveryApi } from "../../../actionsAPI/email.api";
+
+// Memory only: retain credentials across modal retries, never browser storage.
+const pendingAccess = new Map();
 
 export const ManagePortalModal = ({ contact, onClose }) => {
   const [access, setAccess] = useState(contact.has_portal_access);
   const [saving, setSaving] = useState(false);
+  const [delivery, setDelivery] = useState(null);
+  const changed = useRef(false);
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    let canceled = false;
+    setAccess(Boolean(contact.has_portal_access));
+    if (pendingAccess.get(contact.id)?.has_portal_access === Boolean(contact.has_portal_access)) {
+      pendingAccess.delete(contact.id);
+    }
+    if (contact.has_portal_access) {
+      getPortalAccessEmailDeliveryApi(contact.id).then((result) => {
+        if (!canceled) setDelivery(result);
+      }).catch(() => {});
+    }
+    return () => { canceled = true; };
+  }, [contact.id, contact.has_portal_access]);
 
   const generatePassword = () => {
-    // Formato: 20240131 + 6 caracteres aleatorios (ej. 20240131ABC123)
-    const date = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-    const random = Math.random().toString(36).slice(-6).toUpperCase();
-    return `${date}${random}`;
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, "0")).join("");
   };
 
   const handleSaveAccess = async () => {
@@ -20,40 +43,51 @@ export const ManagePortalModal = ({ contact, onClose }) => {
     setSaving(true);
 
     try {
-      const newAccess = !access;
-      let generatedPass = undefined;
-
-      if (newAccess) {
-        generatedPass = generatePassword();
+      let intent = pendingAccess.get(contact.id);
+      if (intent?.has_portal_access === Boolean(access)) {
+        pendingAccess.delete(contact.id);
+        intent = null;
       }
-
-      await updateContactApi(contact.id, {
-        has_portal_access: newAccess,
-        portal_password: generatedPass,
-      });
-
-      if (newAccess) {
-        notificationService.success(
-          "Acceso habilitado",
-          `${contact.full_name} ya tiene acceso al portal.`
-        );
+      if (!intent) {
+        intent = { has_portal_access: !access, portal_password: !access ? generatePassword() : undefined,
+          request_id: crypto.randomUUID() };
+        pendingAccess.set(contact.id, intent);
+      }
+      const result = await updateContactApi(contact.id, intent);
+      if (!result || typeof result.has_portal_access !== "boolean") throw new Error("No se confirmó el estado del acceso.");
+      pendingAccess.delete(contact.id);
+      if (!mounted.current) return;
+      changed.current = true;
+      setAccess(result.has_portal_access);
+      setDelivery(result.email_delivery);
+      // Commit the parent's modal removal before SweetAlert opens; do not await its refresh.
+      flushSync(() => { onClose(true); });
+      if (result.email_delivery) {
+        const notice = emailNotice(result.email_delivery);
+        notificationService[notice.type](notice.title, result.email_delivery.message);
+      } else if (result.has_portal_access) {
+        notificationService.warning("Acceso habilitado", "No se confirmó el estado del correo.");
       } else {
         notificationService.success(
           "Acceso revocado",
           "El acceso al portal fue revocado correctamente."
         );
       }
-      setAccess(newAccess);
-      setSaving(false);
-      onClose(true);
       return;
     } catch (e) {
+      if (!mounted.current) return;
       notificationService.error(
         "Error",
         e.message || "No se pudo actualizar el acceso del portal."
       );
-      setSaving(false);
-    }
+    } finally { if (mounted.current) setSaving(false); }
+  };
+
+  const refreshDelivery = async () => {
+    setSaving(true);
+    try { setDelivery(await getEmailDeliveryApi(delivery.job_id)); }
+    catch { notificationService.error("Error", "No se pudo consultar el correo."); }
+    finally { setSaving(false); }
   };
 
   return createPortal(
@@ -75,7 +109,9 @@ export const ManagePortalModal = ({ contact, onClose }) => {
             </div>
           </div>
           <button
-            onClick={() => onClose(false)}
+            onClick={() => onClose(changed.current)}
+            disabled={saving}
+            aria-label="Cerrar"
             className="size-8 flex items-center justify-center rounded-lg text-zinc-400 dark:text-zinc-400 hover:text-white dark:hover:text-white hover:bg-white/10 dark:hover:bg-white/10 transition-colors focus:outline-none focus:ring-2 focus:ring-white/40 dark:focus:ring-white/40">
             <X size={18} />
           </button>
@@ -97,7 +133,7 @@ export const ManagePortalModal = ({ contact, onClose }) => {
             <div className="space-y-6 relative z-10">
               <p className="text-sm text-zinc-600 dark:text-zinc-300">
                 Al habilitar el acceso, se generará una{" "}
-                <strong>nueva contraseña automática</strong> y se enviará por
+                <strong>nueva contraseña automática</strong> y se pondrá en cola un
                 correo electrónico al contacto.
               </p>
 
@@ -111,6 +147,11 @@ export const ManagePortalModal = ({ contact, onClose }) => {
                   "Revocar acceso al portal"
                 : "Habilitar acceso al portal"}
               </button>
+              {delivery && <div role="status" className="text-sm text-zinc-700 dark:text-zinc-200">
+                <p>{emailNotice(delivery).title}. {delivery.message}</p>
+                {delivery.job_id && <button type="button" disabled={saving} onClick={refreshDelivery}
+                  className="mt-2 underline">Consultar estado del correo</button>}
+              </div>}
             </div>
           </div>
 

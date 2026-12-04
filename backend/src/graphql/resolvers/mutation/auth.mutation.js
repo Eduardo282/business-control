@@ -1,45 +1,50 @@
 import { loginAction } from "../../../modules/users/userActions.js";
 import { registerUserAction } from "../../../modules/users/userActions.js";
 import { loginContactAction } from "../../../modules/contacts/contactActions.js";
-import { changePortalPasswordAction, requestPortalPasswordResetAction, resetPortalPasswordAction } from "../../../modules/contacts/contactActions.js";
-import { env } from "../../../config/env.js";
-import { timingSafeEqual } from "node:crypto";
+import { changePortalPasswordAction, requestPortalPasswordResetAction, resetPortalPasswordAction } from "../../../modules/users/portalPasswordActions.js";
+import { createMasterGrantAction, verifyMasterPasswordAction } from "../../../modules/users/authorization.js";
+import { authAttemptLimiter } from "../../../security/authAttemptLimiter.js";
 
-export const login = async (_parent, { input }) => {
-  return loginAction(input);
+async function consumeAttempt(fieldName, args, ctx) {
+  await (ctx?.authAttemptLimiter || authAttemptLimiter).consume({ fieldName, args, clientIp: ctx?.clientIp });
+}
+
+export const login = async (_parent, { input }, ctx) => {
+  await consumeAttempt("login", { input }, ctx);
+  return loginAction(input, ctx);
 };
 
-export const loginContact = async (_parent, { email, password }) => {
-  return loginContactAction({ email, password });
+export const loginContact = async (_parent, { email, password }, ctx) => {
+  await consumeAttempt("loginContact", { email }, ctx);
+  return loginContactAction({ email, password }, ctx);
 };
 
-// Registro público para auto-registro desde /register
-export const registerUser = async (_parent, { input }) => {
-  return registerUserAction(input);
+export const registerUser = async (_parent, { input, masterGrant }, ctx) => {
+  await consumeAttempt("registerUser", { input }, ctx);
+  return registerUserAction(input, { user: ctx?.user, masterGrant });
 };
 
-export const verifyMasterPassword = async (_parent, { password }) => {
-  const MASTER_PASSWORD = env.MASTER_PASSWORD;
-  
-  if (!MASTER_PASSWORD) {
-    throw new Error("Error de configuración: MASTER_PASSWORD no está definida en el servidor.");
-  }
-
-  const provided = Buffer.from(String(password || ""));
-  const expected = Buffer.from(String(MASTER_PASSWORD));
-
-  if (provided.length !== expected.length) return false;
-  return timingSafeEqual(provided, expected);
+export const verifyMasterPassword = async (_parent, { password }, ctx) => {
+  await consumeAttempt("verifyMasterPassword", {}, ctx);
+  return verifyMasterPasswordAction({ password });
 };
 
-export const changePortalPassword = async (_parent, { contactId, currentPassword, newPassword }) => {
-  return changePortalPasswordAction({ contactId, currentPassword, newPassword });
+export const createMasterGrant = async (_parent, input, ctx) => {
+  await consumeAttempt("createMasterGrant", {}, ctx);
+  return createMasterGrantAction(input);
 };
 
-export const requestPortalPasswordReset = async (_parent, { email }) => {
+export const changePortalPassword = async (_parent, input, ctx) => {
+  await consumeAttempt("changePortalPassword", { contactId: input.contactId }, ctx);
+  return changePortalPasswordAction(input, ctx?.user);
+};
+
+export const requestPortalPasswordReset = async (_parent, { email }, ctx) => {
+  await consumeAttempt("requestPortalPasswordReset", { email }, ctx);
   return requestPortalPasswordResetAction({ email });
 };
 
-export const resetPortalPassword = async (_parent, { token, newPassword }) => {
+export const resetPortalPassword = async (_parent, { token, newPassword }, ctx) => {
+  await consumeAttempt("resetPortalPassword", {}, ctx);
   return resetPortalPasswordAction({ token, newPassword });
 };

@@ -4,6 +4,7 @@ import { createSaleFromQuoteAction } from "../../../modules/sales/saleActions.js
 import { deletePortalSaleAction, deleteSaleAction } from "../../../modules/sales/saleActions.js";
 import { sendSaleEmailAction } from "../../../modules/sales/saleActions.js";
 import { toggleSalePortalAction } from "../../../modules/sales/saleActions.js";
+import { withEmailErrors } from "../../emailErrors.js";
 
 export const createSaleFromQuote = async (_parent, { input }, ctx) => {
   requireRoles(ctx.user, ["ADMIN", "VENTAS"]);
@@ -12,11 +13,11 @@ export const createSaleFromQuote = async (_parent, { input }, ctx) => {
 
 export const sendSaleEmail = async (
   _parent,
-  { sale_id, contact_email, message },
+  { sale_id, contact_email, message, request_id },
   ctx,
 ) => {
   requireRoles(ctx.user, ["ADMIN", "VENTAS"]);
-  return sendSaleEmailAction({ sale_id, contact_email, message });
+  return withEmailErrors(() => sendSaleEmailAction({ sale_id, contact_email, message, request_id }));
 };
 
 export const toggleSalePortal = async (

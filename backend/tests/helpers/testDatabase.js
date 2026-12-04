@@ -1,10 +1,12 @@
 import mysql from "mysql2/promise";
 import fs from "fs/promises";
-import path from "path";
-import { fileURLToPath } from "url";
 import { pool } from "../../src/config/db.js";
+import { assertSafeTestDatabaseName } from "./testEnvironment.js";
+import { splitSqlStatements } from "../../src/migrations/splitSqlStatements.js";
+import { runMigrations } from "../../src/migrations/runMigrations.js";
 
-export const TEST_DATABASE_NAME = process.env.MYSQL_TEST_DATABASE || "business_control_test";
+export { assertSafeTestDatabaseName } from "./testEnvironment.js";
+export const TEST_DATABASE_NAME = process.env.MYSQL_TEST_DATABASE;
 export const TEST_ADMIN_EMAIL = "admin@businesscontrol.test";
 export const TEST_ADMIN_PASSWORD = "Admin123*";
 export const TEST_PORTAL_EMAIL = "portal-contact@businesscontrol.test";
@@ -13,20 +15,11 @@ export const TEST_PORTAL_PASSWORD = "Password123*";
 const ADMIN_PASSWORD_HASH = "$2a$10$/2bZf8v74shgLeu4bShB5.5R5JJdkIRtCGhJSDFbnZr6RaXqxaLQu";
 const PORTAL_PASSWORD_HASH = "$2a$10$xIzfSV1VMZV32R5i6QS2M./uI2LTVCtkFS5r2rOJ1wXOYagwH7QGu";
 
-export function assertSafeTestDatabaseName(databaseName = process.env.MYSQL_DATABASE) {
-  const normalized = String(databaseName || "").trim();
-  if (!normalized) throw new Error("MYSQL_DATABASE is required for database integration tests.");
-  if (process.env.ALLOW_NON_TEST_DATABASE === "true") return normalized;
-  if (!/(^test_|_test$)/i.test(normalized)) {
-    throw new Error(
-      `Refusing to reset non-test database "${normalized}". Use a database ending in _test or set ALLOW_NON_TEST_DATABASE=true intentionally.`,
-    );
-  }
-  return normalized;
-}
-
 export async function ensureTestDatabase(databaseName = TEST_DATABASE_NAME) {
   const safeDatabase = assertSafeTestDatabaseName(databaseName);
+  if (!process.env.MYSQL_HOST || !process.env.MYSQL_USER) {
+    throw new Error("MYSQL_HOST and MYSQL_USER must be set explicitly for database tests.");
+  }
   const connection = await mysql.createConnection({
     host: process.env.MYSQL_HOST || "localhost",
     port: Number(process.env.MYSQL_PORT || 3306),
@@ -47,67 +40,32 @@ export async function ensureTestDatabase(databaseName = TEST_DATABASE_NAME) {
 }
 
 export async function resetTestDatabase(queryRunner = pool) {
-  assertSafeTestDatabaseName(process.env.MYSQL_DATABASE);
-
-  // 1. Dynamic Drop Tables
-  const [tablesResult] = await queryRunner.query("SHOW TABLES");
-  const dbNameRow = await queryRunner.query("SELECT DATABASE() as db");
-  const dbName = dbNameRow[0][0].db;
-  const key = `Tables_in_${dbName}`;
-
-  await queryRunner.query("SET FOREIGN_KEY_CHECKS = 0");
-  for (const row of tablesResult) {
-    if (row[key]) {
-      await queryRunner.query(`DROP TABLE IF EXISTS \`${row[key]}\``);
-    }
+  const expected = assertSafeTestDatabaseName(process.env.MYSQL_TEST_DATABASE);
+  if (process.env.NODE_ENV !== "test" || process.env.RUN_INTEGRATION_TESTS !== "true"
+    || process.env.MYSQL_DATABASE !== expected) {
+    throw new Error("Database reset requires an explicit, matching test environment.");
   }
-  await queryRunner.query("SET FOREIGN_KEY_CHECKS = 1");
-
-  // Helper to parse and execute SQL statements
-  const runSqlScript = async (filePath) => {
-    try {
-      const content = await fs.readFile(filePath, "utf-8");
-      const statements = content
-        .split("\\n")
-        .filter(line => !line.trim().startsWith("--")) // Strip comments
-        .join("\\n")
-        .split(";")
-        .map(s => s.trim())
-        .filter(s => s.length > 0);
-      
-      for (const stmt of statements) {
-        try {
-          await queryRunner.query(stmt);
-        } catch (e) {
-          // Ignore duplicate column/table/key errors if baseline already includes them
-          const ignorableCodes = ["ER_DUP_FIELDNAME", "ER_TABLE_EXISTS_ERROR", "ER_DUP_KEYNAME", "ER_CANT_DROP_FIELD_OR_KEY"];
-          if (!ignorableCodes.includes(e.code) && e.errno !== 1060 && e.errno !== 1050 && e.errno !== 1061) {
-            throw e;
-          }
-        }
-      }
-    } catch (e) {
-      if (e.code !== "ENOENT") throw e;
-    }
-  };
-
-  const __filename = fileURLToPath(import.meta.url);
-  const __dirname = path.dirname(__filename);
-  const sqlBaseDir = path.join(__dirname, "../../sql");
-
-  // 2. Run Baseline Schema
-  await runSqlScript(path.join(sqlBaseDir, "baseline.sql"));
-
-  // 3. Run Migrations sequentially
-  const migrationsDir = path.join(sqlBaseDir, "migrations");
+  const ownsConnection = typeof queryRunner.getConnection === "function";
+  const connection = ownsConnection ? await queryRunner.getConnection() : queryRunner;
   try {
-    const files = await fs.readdir(migrationsDir);
-    const sqlFiles = files.filter(f => f.endsWith(".sql")).sort();
-    for (const file of sqlFiles) {
-      await runSqlScript(path.join(migrationsDir, file));
+    const [[{ db }]] = await connection.query("SELECT DATABASE() AS db");
+    if (db !== expected) throw new Error("Refusing to reset a connection to a different database.");
+    const [tables] = await connection.query("SHOW TABLES");
+    // Foreign-key settings and all DDL must use the same physical connection.
+    await connection.query("SET FOREIGN_KEY_CHECKS = 0");
+    try {
+      for (const row of tables) {
+        const table = String(Object.values(row)[0]).replace(/`/g, "``");
+        await connection.query(`DROP TABLE IF EXISTS \`${table}\``);
+      }
+    } finally {
+      await connection.query("SET FOREIGN_KEY_CHECKS = 1");
     }
-  } catch (e) {
-    if (e.code !== "ENOENT") throw e;
+    const baseline = await fs.readFile(new URL("../../sql/baseline.sql", import.meta.url), "utf8");
+    for (const statement of splitSqlStatements(baseline)) await connection.query(statement);
+    await runMigrations({ connection });
+  } finally {
+    if (ownsConnection) connection.release();
   }
 }
 

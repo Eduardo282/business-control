@@ -3,6 +3,9 @@
  * Centraliza las consultas, inserciones y actualizaciones de contactos y servicios en MySQL.
  */
 import { pool } from "../config/db.js";
+import { runSessionChange } from "../security/sessionStore.js";
+
+const PORTAL_SESSION_FIELDS = ["portal_password_hash", "email", "is_active", "has_portal_access", "is_deleted", "client_id"];
 
 const VISIBLE_CONTACT_PRODUCT_CONDITION = `
   (
@@ -108,10 +111,26 @@ export async function updateContact(id, data, queryRunner = pool) {
 
   params.push(id);
 
-  await queryRunner.query(
+  const change = (connection) => connection.query(
     `UPDATE client_contacts SET ${setClauses.join(", ")} WHERE id = ?`,
     params,
   );
+  if (PORTAL_SESSION_FIELDS.some((key) => Object.hasOwn(data, key))) {
+    await runSessionChange({ kind: "portal", subjectId: id }, change, queryRunner);
+  } else await change(queryRunner);
+}
+
+// Compare-and-swap makes a reset single-use, including concurrent requests.
+export async function replacePortalPassword(id, expectedHash, passwordHash, queryRunner = pool) {
+  return runSessionChange({ kind: "portal", subjectId: id }, async (connection) => {
+    const [result] = await connection.query(
+      `UPDATE client_contacts SET portal_password_hash = ?
+       WHERE id = ? AND BINARY portal_password_hash <=> ?
+         AND is_active = 1 AND has_portal_access = 1`,
+      [passwordHash, id, expectedHash],
+    );
+    return (result.affectedRows || 0) === 1;
+  }, queryRunner);
 }
 
 /**
@@ -121,11 +140,13 @@ export async function updateContact(id, data, queryRunner = pool) {
  * @returns {Promise<number>} Número de filas afectadas
  */
 export async function deleteContact(id, queryRunner = pool) {
-  const [result] = await queryRunner.query(
-    "DELETE FROM client_contacts WHERE id = ?",
-    [id],
-  );
-  return result.affectedRows || 0;
+  return runSessionChange({ kind: "portal", subjectId: id }, async (connection) => {
+    const [result] = await connection.query(
+      "DELETE FROM client_contacts WHERE id = ?",
+      [id],
+    );
+    return result.affectedRows || 0;
+  }, queryRunner);
 }
 
 /**
@@ -135,11 +156,13 @@ export async function deleteContact(id, queryRunner = pool) {
  * @returns {Promise<boolean>}
  */
 export async function softDeleteContact(id, queryRunner = pool) {
-  const [result] = await queryRunner.query(
-    "UPDATE client_contacts SET is_active = 0, has_portal_access = 0 WHERE id = ?",
-    [id],
-  );
-  return (result.affectedRows || 0) > 0;
+  return runSessionChange({ kind: "portal", subjectId: id }, async (connection) => {
+    const [result] = await connection.query(
+      "UPDATE client_contacts SET is_active = 0, has_portal_access = 0 WHERE id = ?",
+      [id],
+    );
+    return (result.affectedRows || 0) > 0;
+  }, queryRunner);
 }
 
 /**
@@ -466,7 +489,7 @@ export async function updateContactDynamic(id, input, allowedNames, queryRunner 
     throw new Error("No hay campos válidos para actualizar.");
   }
 
-  await queryRunner.query(
+  const change = (connection) => connection.query(
     `
       UPDATE ${escapeIdentifier("client_contacts")}
       SET ${updates.join(", ")}
@@ -474,6 +497,8 @@ export async function updateContactDynamic(id, input, allowedNames, queryRunner 
     `,
     params,
   );
+  if (PORTAL_SESSION_FIELDS.some((key) => Object.hasOwn(params, key))) await runSessionChange({ kind: "portal", subjectId: id }, change, queryRunner);
+  else await change(queryRunner);
 }
 
 /**

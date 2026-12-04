@@ -16,7 +16,12 @@ export const Client = {
     if (ctx.user.role === "CONTACT_PORTAL" && String(parent.id) !== String(ctx.user.clientId)) {
       throw forbidden();
     }
-    return ctx.loaders?.contactsByClientId?.load(parent.id) || listContactsByClientAction(parent.id);
+    const contacts = await (ctx.loaders?.contactsByClientId?.load(parent.id) || listContactsByClientAction(parent.id));
+    // Portal contacts may only see their own record, never coworkers' emails or access flags.
+    if (ctx.user.role === "CONTACT_PORTAL") {
+      return (contacts || []).filter((contact) => String(contact.id) === String(ctx.user.contactId));
+    }
+    return contacts;
   },
   address: (parent) => {
     const parts = [parent.ciudad, parent.codigo_postal].filter(Boolean);

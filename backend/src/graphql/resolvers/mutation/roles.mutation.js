@@ -1,13 +1,10 @@
 import { createRoleAction } from "../../../modules/users/userActions.js";
 import { deleteRoleAction } from "../../../modules/users/userActions.js";
-import { requireRoles } from "../../../middlewares/role.middleware.js";
 
-export const createRole = (_, { name }, ctx) => {
-  requireRoles(ctx.user, ["ADMIN"]);
-  return createRoleAction({ name });
+export const createRole = (_, { name, masterGrant }, ctx) => {
+  return createRoleAction({ name }, { user: ctx?.user, masterGrant });
 };
 
-export const deleteRole = (_, { id }, ctx) => {
-  requireRoles(ctx.user, ["ADMIN"]);
-  return deleteRoleAction({ id });
+export const deleteRole = (_, { id, masterGrant }, ctx) => {
+  return deleteRoleAction({ id }, { user: ctx?.user, masterGrant });
 };

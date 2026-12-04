@@ -34,7 +34,7 @@ function createDependencies(overrides = {}) {
       total: 0,
     }),
     validateEmailDeliverability: async () => ({ valid: true, reason: "OK" }),
-    sendQuoteEmailMessage: async () => ({ accepted: ["contact@example.com"] }),
+    sendQuoteEmailMessage: async () => queued,
     markQuoteEmailSent: async () => 1,
     logger: {
       info() {},
@@ -50,36 +50,62 @@ const input = {
   contact_email: "contact@example.com",
   message: "Cotización adjunta",
 };
+const queued = { success: false, delivery_status: "queued", job_id: "test-job", email_sent_at: null };
 
-test("returns success immediately and dispatches SMTP in background", async () => {
+test("waits for durable enqueue without recording SMTP acceptance", async () => {
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
   let smtpResolved = false;
+  let persisted = false;
   const dependencies = createDependencies({
     sendQuoteEmailMessage: async () => {
-      // Simulate slow SMTP
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await pending;
       smtpResolved = true;
+      return queued;
     },
+    markQuoteEmailSent: async () => { persisted = true; return 1; },
   });
+  let completed = false;
+  const action = sendQuoteEmailAction(input, dependencies).then((result) => { completed = true; return result; });
+  await new Promise((resolve) => setImmediate(resolve));
+  const stateBeforeAcceptance = { completed, persisted };
+  release();
+  const result = await action;
+  assert.deepEqual(stateBeforeAcceptance, { completed: false, persisted: false });
+  assert.deepEqual(result, queued);
+  assert.equal(persisted, false);
 
-  const result = await sendQuoteEmailAction(input, dependencies);
-
-  // The action returns before SMTP completes
-  assert.deepEqual(result, {
-    success: true,
-    message: "Correo enviado correctamente.",
-    email_sent_at: result.email_sent_at,
-  });
-  assert.ok(Number.isFinite(Date.parse(result.email_sent_at)));
-
-  // SMTP hasn't finished yet since it runs in background
-  assert.equal(smtpResolved, false, "SMTP should run in background, not blocking the response");
-
-  // Wait for background delivery to complete
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  assert.equal(smtpResolved, true, "SMTP should eventually complete in background");
+  assert.equal(smtpResolved, true);
 });
 
-test("persists email_sent_at optimistically before SMTP delivery", async () => {
+test("does not persist or dispatch email until PDF preparation succeeds", async () => {
+  let release;
+  const pdf = new Promise((resolve) => { release = resolve; });
+  const calls = [];
+  const action = sendQuoteEmailAction(input, createDependencies({
+    renderHtmlToPdf: () => pdf,
+    markQuoteEmailSent: async () => { calls.push("persist"); return 1; },
+    sendQuoteEmailMessage: async (message) => { calls.push("enqueue"); assert.equal(message.pdfBuffer.toString(), "prepared-pdf"); return queued; },
+  }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, []);
+  release(Buffer.from("prepared-pdf"));
+  assert.equal((await action).success, false);
+  assert.deepEqual(calls, ["enqueue"]);
+});
+
+test("PDF saturation and rendering failures never record or dispatch email", async () => {
+  for (const code of ["PDF_BUSY", "PDF_TIMEOUT", "PDF_UNAVAILABLE", "PDF_RENDER_FAILED"]) {
+    const failure = Object.assign(new Error(code), { code });
+    await assert.rejects(sendQuoteEmailAction(input, createDependencies({
+      renderHtmlToPdf: async () => { throw failure; },
+      markQuoteEmailSent: () => assert.fail("PDF failure must not record delivery"),
+      sendQuoteEmailMessage: () => assert.fail("PDF failure must not send email"),
+    })), (error) => error === failure);
+  }
+});
+
+test("enqueue never writes the business email timestamp", async () => {
   const calls = [];
   const dependencies = createDependencies({
     sendQuoteEmailMessage: async () => {
@@ -94,16 +120,17 @@ test("persists email_sent_at optimistically before SMTP delivery", async () => {
 
   await sendQuoteEmailAction(input, dependencies);
 
-  // Persist is called immediately (optimistic), before SMTP completes
-  assert.ok(calls.includes("persist"), "Status should be persisted optimistically");
+  assert.deepEqual(calls, ["smtp"]);
 });
 
-test("does not throw when SMTP delivery fails in background", async () => {
+test("SMTP failure is reported and never records an email timestamp", async () => {
   const errors = [];
+  const failure = new Error("SMTP unavailable");
   const dependencies = createDependencies({
     sendQuoteEmailMessage: async () => {
-      throw new Error("SMTP unavailable");
+      throw failure;
     },
+    markQuoteEmailSent: () => assert.fail("Rejected SMTP must not record a send"),
     logger: {
       info() {},
       warn() {},
@@ -111,16 +138,22 @@ test("does not throw when SMTP delivery fails in background", async () => {
     },
   });
 
-  // Should NOT reject — SMTP failure is handled in background
-  const result = await sendQuoteEmailAction(input, dependencies);
-  assert.equal(result.success, true);
+  await assert.rejects(sendQuoteEmailAction(input, dependencies), (error) => error === failure);
+  assert.equal(errors.length, 0);
+});
 
-  // Wait for background task to log the error
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.ok(
-    errors.some((e) => String(e).includes("Background email delivery failed")),
-    "SMTP errors should be logged but not thrown",
-  );
+test("queued response remains pending without invoking old timestamp persistence", async () => {
+  for (const persist of [async () => 0, async () => { throw new Error("DB unavailable"); }]) {
+    let sends = 0;
+    const result = await sendQuoteEmailAction(input, createDependencies({
+      sendQuoteEmailMessage: async () => { sends += 1; return queued; },
+      markQuoteEmailSent: persist,
+    }));
+    assert.equal(result.success, false);
+    assert.equal(result.email_sent_at, null);
+    assert.equal(result.delivery_status, "queued");
+    assert.equal(sends, 1);
+  }
 });
 
 test("rejects blocked email addresses without sending or changing status", async () => {

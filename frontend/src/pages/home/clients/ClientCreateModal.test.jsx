@@ -18,6 +18,11 @@ vi.mock("../../../services/notificationService", () => ({
 }));
 
 describe("ClientCreateModal", () => {
+  const dynamicColumns = [
+    { name: "business_name", label: "Razón Social" },
+    { name: "rfc", label: "RFC" },
+    { name: "email1", label: "Correo" },
+  ];
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
@@ -34,11 +39,11 @@ describe("ClientCreateModal", () => {
     const onSuccess = vi.fn();
     createClientApi.mockResolvedValue({ id: 1 });
 
-    render(<ClientCreateModal isOpen onClose={() => {}} onSuccess={onSuccess} />);
+    render(<ClientCreateModal isOpen dynamicColumns={dynamicColumns} onClose={() => {}} onSuccess={onSuccess} />);
 
-    await user.type(screen.getByPlaceholderText("Ej. Empresa SA de CV"), "Textiles Atlas");
-    await user.type(screen.getByPlaceholderText("XAXX010101000"), "TEX010101ABC");
-    await user.type(screen.getByPlaceholderText("contacto@empresa.com"), "ventas@textiles.test");
+    await user.type(screen.getByPlaceholderText("Ej. Razón Social"), "Textiles Atlas");
+    await user.type(screen.getByPlaceholderText("Ej. RFC"), "TEX010101ABC");
+    await user.type(screen.getByPlaceholderText("Ej. Correo"), "ventas@textiles.test");
     await user.click(screen.getByRole("button", { name: /Registrar Cliente/i }));
 
     await waitFor(() => {
@@ -64,9 +69,9 @@ describe("ClientCreateModal", () => {
     const user = userEvent.setup();
     createClientApi.mockRejectedValue(new Error("RFC duplicado"));
 
-    render(<ClientCreateModal isOpen onClose={() => {}} onSuccess={() => {}} />);
+    render(<ClientCreateModal isOpen dynamicColumns={dynamicColumns} onClose={() => {}} onSuccess={() => {}} />);
 
-    await user.type(screen.getByPlaceholderText("Ej. Empresa SA de CV"), "Cliente Error");
+    await user.type(screen.getByPlaceholderText("Ej. Razón Social"), "Cliente Error");
     await user.click(screen.getByRole("button", { name: /Registrar Cliente/i }));
 
     expect(await screen.findByText(/RFC duplicado/i)).toBeVisible();
@@ -76,9 +81,9 @@ describe("ClientCreateModal", () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
 
-    render(<ClientCreateModal isOpen onClose={onClose} onSuccess={() => {}} />);
+    render(<ClientCreateModal isOpen dynamicColumns={dynamicColumns} onClose={onClose} onSuccess={() => {}} />);
 
-    await user.type(screen.getByPlaceholderText("Ej. Empresa SA de CV"), "Cliente Temporal");
+    await user.type(screen.getByPlaceholderText("Ej. Razón Social"), "Cliente Temporal");
     await user.click(screen.getByRole("button", { name: /Cancelar/i }));
 
     expect(onClose).toHaveBeenCalledTimes(1);

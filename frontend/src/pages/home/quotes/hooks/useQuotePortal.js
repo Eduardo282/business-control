@@ -2,6 +2,7 @@ import { useState } from "react";
 import { toggleQuotePortalApi, sendQuoteEmailApi } from "../../../../actionsAPI/quotes.api";
 import { notificationService } from "../../../../services/notificationService";
 import { getQuoteStatusAfterSend } from "../../../../utils/quoteStatus.js";
+import { emailNotice } from "../../../../actionsAPI/email.api";
 
 export function useQuotePortal(
   quote,
@@ -17,14 +18,16 @@ export function useQuotePortal(
   const executeTogglePortal = async (status, contactId) => {
     setToggleLoading(true);
     try {
-      await toggleQuotePortalApi(quote.id, status, contactId);
+      if (!await toggleQuotePortalApi(quote.id, status, contactId)) throw new Error("No se confirmó el cambio de acceso.");
       setQuote((prev) => ({
         ...prev,
         is_sent_to_client_portal: status,
         status: status ? getQuoteStatusAfterSend(prev.status) : prev.status,
       }));
+      return true;
     } catch (e) {
       notificationService.error("Error", "Error actualizando portal: " + e.message);
+      return false;
     } finally {
       setToggleLoading(false);
     }
@@ -39,19 +42,23 @@ export function useQuotePortal(
   };
 
   const confirmSendToPortal = async (contactId, contact) => {
-    await executeTogglePortal(true, contactId);
+    if (!await executeTogglePortal(true, contactId)) return;
 
     if (contact?.email) {
       try {
         const totalWithTax = Number(quote?.total) || 0;
-        await sendQuoteEmailApi({
+        const result = await sendQuoteEmailApi({
           quote_id: quote.id,
           contact_email: contact.email,
           message: buildContactEmailMessage(contact.full_name, totalWithTax),
         });
+        const notice = emailNotice(result);
+        if ((!result?.delivery_status && !result?.success) || notice.type === "error") {
+          throw new Error(result?.message || "No se pudo confirmar el envío.");
+        }
         notificationService.toast({
-          title: `Portal habilitado y cotización enviada a ${contact.email}`,
-          icon: "success",
+          title: `Portal habilitado. ${result.message || notice.title}`,
+          icon: notice.type,
         });
       } catch (e) {
         setQuickNotice({

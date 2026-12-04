@@ -10,9 +10,11 @@ import { BadgeDollarSign, Clock, History, LayoutDashboard, BookOpen, Headphones,
 import logo from "../../assets/logo.png";
 import ThemeToggle from "../../components/layout/ThemeToggle";
 import AmbientGlowBackground from "../../components/layout/AmbientGlowBackground";
+import { bootstrapSession, logoutSession } from "../../services/authTransport";
 import { getContactDataApi } from "../../actionsAPI/portal.api";
 import { notificationService } from "../../services/notificationService";
 import { logger } from "../../services/logger";
+import { getSessionSnapshot, hydrateSession, isCurrentSession, SESSION_CHANGED, SESSION_ENDED, SESSION_REFRESH } from "../../services/session";
 
 function PortalItem({ to, children, icon: Icon, matchFilter }) {
   const location = useLocation();
@@ -41,61 +43,39 @@ function PortalItem({ to, children, icon: Icon, matchFilter }) {
 }
 
 export default function PortalLayout() {
-  const [contact, setContact] = useState(null);
+  const [contact, setContact] = useState(() => getSessionSnapshot("portal").user);
   const [loading, setLoading] = useState(true);
+  const [loggingOut, setLoggingOut] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
-    const token = sessionStorage.getItem("bc_portal_token");
-    const savedContact = sessionStorage.getItem("bc_portal_contact");
-
-    if (!token || !savedContact) {
-      setLoading(false);
-      return;
-    }
-
-    let parsedContact;
-    try {
-      parsedContact = JSON.parse(savedContact);
-    } catch {
-      sessionStorage.removeItem("bc_portal_token");
-      sessionStorage.removeItem("bc_portal_contact");
-      setLoading(false);
-      return;
-    }
-
-    if (!parsedContact?.id) {
-      sessionStorage.removeItem("bc_portal_token");
-      sessionStorage.removeItem("bc_portal_contact");
-      setLoading(false);
-      return;
-    }
-
-    setContact(parsedContact);
-    setLoading(false);
-
     let canceled = false;
-    getContactDataApi(parsedContact.id)
-      .then((freshContact) => {
-        if (canceled) return;
-        setContact(freshContact);
-        sessionStorage.setItem(
-          "bc_portal_contact",
-          JSON.stringify(freshContact),
-        );
-      })
-      .catch((error) => {
-        if (canceled) return;
-        logger.error("Error refreshing contact data", error);
-        if (error?.code === "UNAUTHENTICATED" || error?.code === "FORBIDDEN") {
-          sessionStorage.removeItem("bc_portal_token");
-          sessionStorage.removeItem("bc_portal_contact");
-          setContact(null);
+    const onSessionChange = (event) => {
+      if (event.detail.kind === "portal") setContact(event.detail.user);
+    };
+    const restore = () => {
+      setLoading(true);
+      bootstrapSession("portal").then(async (data) => {
+        if (canceled || !data) return;
+        const snapshot = getSessionSnapshot("portal");
+        const freshContact = await getContactDataApi(data.user.id);
+        if (!canceled && isCurrentSession(snapshot)) {
+          hydrateSession("portal", { ...snapshot, user: freshContact }, snapshot);
         }
-      });
-
+      }).catch((error) => {
+        logger.error("Error restoring portal session", error);
+      }).finally(() => { if (!canceled) setLoading(false); });
+    };
+    const onRefresh = (event) => { if (event.detail.kind === "portal") restore(); };
+    window.addEventListener(SESSION_CHANGED, onSessionChange);
+    window.addEventListener(SESSION_ENDED, onSessionChange);
+    window.addEventListener(SESSION_REFRESH, onRefresh);
+    restore();
     return () => {
       canceled = true;
+      window.removeEventListener(SESSION_CHANGED, onSessionChange);
+      window.removeEventListener(SESSION_ENDED, onSessionChange);
+      window.removeEventListener(SESSION_REFRESH, onRefresh);
     };
   }, []);
 
@@ -108,11 +88,18 @@ export default function PortalLayout() {
   }
   if (!contact && !loading) return <Navigate to="/portal/login" />;
 
-  const handleLogout = () => {
-    notificationService.toast({ title: "Sesión cerrada correctamente" });
-    sessionStorage.removeItem("bc_portal_token");
-    sessionStorage.removeItem("bc_portal_contact");
-    navigate("/portal/login");
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logoutSession("portal");
+      notificationService.toast({ title: "Sesión cerrada correctamente" });
+      navigate("/portal/login");
+    } catch (error) {
+      notificationService.error("No se confirmó el cierre de sesión", error.message);
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   return (
@@ -188,6 +175,7 @@ export default function PortalLayout() {
               <ThemeToggle />
               <button
                 onClick={handleLogout}
+                disabled={loggingOut}
                 className="px-4 py-2 text-sm font-semibold text-zinc-900 dark:text-zinc-100 rounded-xl bg-white/85 dark:bg-zinc-900/80 backdrop-blur-md border border-white/80 dark:border-zinc-700 hover:bg-white dark:hover:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-white/70 dark:focus:ring-emerald-400 focus:ring-offset-2 focus:ring-offset-[#1B4733] dark:focus:ring-offset-emerald-950 shadow-glass-sm transition-colors duration-150">
                 Cerrar Sesión
               </button>

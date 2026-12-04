@@ -1,25 +1,35 @@
 import { createContext, useEffect, useMemo, useState } from 'react';
-import { meApi } from '../actionsAPI/auth.api';
+import { bootstrapSession } from '../services/authTransport';
+import { getSessionSnapshot, SESSION_CHANGED, SESSION_ENDED, SESSION_REFRESH } from '../services/session';
 
 export const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => getSessionSnapshot('admin').user);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const token = localStorage.getItem('bc_token');
-    if (!token) {
-      setLoading(false);
-      return;
-    }
-    meApi()
-      .then(setUser)
-      .catch(() => {
-        localStorage.removeItem('bc_token');
-        setUser(null);
-      })
-      .finally(() => setLoading(false));
+    let canceled = false;
+    const onSessionChange = (event) => {
+      if (event.detail.kind === 'admin') setUser(event.detail.user);
+    };
+    const restore = () => {
+      setLoading(true);
+      bootstrapSession('admin').catch(() => {
+        // Network, CSRF, and rate-limit failures do not revoke a valid session.
+      }).finally(() => { if (!canceled) setLoading(false); });
+    };
+    const onRefresh = (event) => { if (event.detail.kind === 'admin') restore(); };
+    window.addEventListener(SESSION_CHANGED, onSessionChange);
+    window.addEventListener(SESSION_ENDED, onSessionChange);
+    window.addEventListener(SESSION_REFRESH, onRefresh);
+    restore();
+    return () => {
+      canceled = true;
+      window.removeEventListener(SESSION_CHANGED, onSessionChange);
+      window.removeEventListener(SESSION_ENDED, onSessionChange);
+      window.removeEventListener(SESSION_REFRESH, onRefresh);
+    };
   }, []);
 
   const value = useMemo(() => ({ user, setUser, loading }), [user, loading]);

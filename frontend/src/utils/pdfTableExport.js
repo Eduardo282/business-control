@@ -188,6 +188,7 @@ export async function exportPdfTable({
   horizontalPageBreakRepeat,
   tableOptions,
   documentOptions,
+  beforeSave,
 }) {
   const [{ default: jsPDF }, autoTableModule] = await Promise.all([
     import("jspdf"),
@@ -221,6 +222,7 @@ export async function exportPdfTable({
   );
 
   addPdfPageFooters(doc);
+  await beforeSave?.();
   doc.save(filename);
 
   return doc;

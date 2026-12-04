@@ -35,6 +35,8 @@ export default function QuoteDetail() {
     sendingEmail,
     emailError,
     emailSuccess,
+    emailNoticeType,
+    pendingEmailDraft,
     sendingToContact,
     registeringQuote,
     quotePreviewRef,
@@ -97,6 +99,8 @@ export default function QuoteDetail() {
         sending={sendingEmail}
         error={emailError}
         success={emailSuccess}
+        noticeType={emailNoticeType}
+        pendingDraft={pendingEmailDraft}
       />
 
       {/* Action Toolbar */}

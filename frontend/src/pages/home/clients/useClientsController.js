@@ -71,10 +71,7 @@ export default function useClientsController() {
     [availableFilterPickerOptions, filterPickerSearch],
   );
 
-  const fixedMainColumnNames = useMemo(
-    () => getFixedMainColumnNames(excelViewColumns),
-    [excelViewColumns],
-  );
+  const fixedMainColumnNames = useMemo(() => getFixedMainColumnNames(), []);
 
   const tableColumnsFromView = useMemo(
     () =>

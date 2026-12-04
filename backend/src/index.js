@@ -6,11 +6,13 @@ import { expressMiddleware } from "@as-integrations/express5";
 
 import { createApp } from "./server/createApp.js";
 import { createApolloGraphqlServer } from "./server/createApolloGraphqlServer.js";
+import { graphqlDocumentGuard } from "./graphql/queryBudget.js";
 import { env, validateEnv } from "./config/env.js";
 import { initSocketIO } from "./chat/chat.gateway.js";
 import { logger } from "./utils/logger.js";
 import { runMigrations } from "./migrations/runMigrations.js";
 import { createLoaders } from "./graphql/dataloaders/createLoaders.js";
+import { startConfiguredEmailWorker, stopEmailWorker } from "./services/email/worker.js";
 
 validateEnv();
 
@@ -52,8 +54,9 @@ await server.start();
 
 app.use(
   "/graphql",
+  graphqlDocumentGuard(),
   expressMiddleware(server, {
-    context: async ({ req }) => ({ user: req.user, loaders: createLoaders() }),
+    context: async ({ req, res }) => ({ user: req.user, session: req.session, req, res, clientIp: req.ip, loaders: createLoaders() }),
   }),
 );
 
@@ -61,6 +64,23 @@ app.use(
 initSocketIO(httpServer, env.CORS_ORIGIN);
 
 // --- Start ---
+const emailWorker = await startConfiguredEmailWorker();
+let stopping = false;
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  httpServer.close();
+  try {
+    await stopEmailWorker(emailWorker);
+    await server.stop();
+    process.exit(0);
+  } catch {
+    logger.error("Server shutdown failed");
+    process.exit(1);
+  }
+}
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
 httpServer.listen(env.PORT, () => {
   const protocol = useHttps ? "https" : "http";
   const wsProtocol = useHttps ? "wss" : "ws";

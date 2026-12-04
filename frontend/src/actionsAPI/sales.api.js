@@ -1,4 +1,7 @@
 import { gql } from "../utils/graphqlClient";
+import { withEmailIntent } from "./email.api";
+import { withSalesInvalidation } from "../services/salesCacheMutation";
+import { adminAxiosClient } from "./adminAxiosClient";
 
 const SALE_FIELDS = `
   id
@@ -56,19 +59,33 @@ const SALE_FIELDS = `
   }
 `;
 
-export async function listSalesApi() {
-  const query = `
-    query ListSales {
-      sales {
-        ${SALE_FIELDS}
+export async function listSalesApi(pagination = {}) {
+  const hasPagination = pagination.limit !== undefined || pagination.offset !== undefined;
+  const query = hasPagination
+    ? `
+      query ListSales($limit: Int, $offset: Int) {
+        sales(limit: $limit, offset: $offset) {
+          ${SALE_FIELDS}
+        }
       }
-    }
-  `;
-  const data = await gql(query);
+    `
+    : `
+      query ListSales {
+        sales {
+          ${SALE_FIELDS}
+        }
+      }
+    `;
+  const variables = {};
+  if (hasPagination) {
+    if (pagination.limit !== undefined && pagination.limit !== null) variables.limit = pagination.limit;
+    if (pagination.offset !== undefined && pagination.offset !== null) variables.offset = pagination.offset;
+  }
+  const data = await gql(query, variables);
   return data.sales;
 }
 
-export async function getSaleApi(id) {
+export async function getSaleApi(id, config) {
   const query = `
     query GetSale($id: ID!) {
       sale(id: $id) {
@@ -76,7 +93,7 @@ export async function getSaleApi(id) {
       }
     }
   `;
-  const data = await gql(query, { id });
+  const data = config ? await gql(query, { id }, adminAxiosClient, config) : await gql(query, { id });
   return data.sale;
 }
 
@@ -91,8 +108,7 @@ export async function createSaleFromQuoteApi(input) {
       }
     }
   `;
-  const data = await gql(query, { input });
-  return data.createSaleFromQuote;
+  return withSalesInvalidation(async () => (await gql(query, { input })).createSaleFromQuote);
 }
 
 export async function toggleSalePortalApi(id, access, contact_id) {
@@ -101,22 +117,25 @@ export async function toggleSalePortalApi(id, access, contact_id) {
       toggleSalePortal(id: $id, access: $access, contact_id: $contact_id)
     }
   `;
-  const data = await gql(query, { id, access, contact_id });
-  return data.toggleSalePortal;
+  return withSalesInvalidation(async () => (await gql(query, { id, access, contact_id })).toggleSalePortal);
 }
 
-export async function sendSaleEmailApi({ sale_id, contact_email, message }) {
+export async function sendSaleEmailApi({ sale_id, contact_email, message, request_id }) {
   const query = `
-    mutation SendSaleEmail($sale_id: ID!, $contact_email: String!, $message: String!) {
-      sendSaleEmail(sale_id: $sale_id, contact_email: $contact_email, message: $message) {
+    mutation SendSaleEmail($sale_id: ID!, $contact_email: String!, $message: String!, $request_id: String) {
+      sendSaleEmail(sale_id: $sale_id, contact_email: $contact_email, message: $message, request_id: $request_id) {
         success
         message
         email_sent_at
+        job_id
+        delivery_status
       }
     }
   `;
-  const data = await gql(query, { sale_id, contact_email, message });
-  return data.sendSaleEmail;
+  return withSalesInvalidation(() => withEmailIntent(JSON.stringify(["sale", sale_id, contact_email, message]), async (intentId) => {
+    const data = await gql(query, { sale_id, contact_email, message, request_id: intentId });
+    return data.sendSaleEmail;
+  }, request_id));
 }
 
 export async function deleteSaleApi(id) {
@@ -125,6 +144,5 @@ export async function deleteSaleApi(id) {
       deleteSale(id: $id)
     }
   `;
-  const data = await gql(query, { id });
-  return data.deleteSale;
+  return withSalesInvalidation(async () => (await gql(query, { id })).deleteSale);
 }

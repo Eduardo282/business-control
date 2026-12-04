@@ -22,11 +22,15 @@ export async function sendQuoteEmailMessage({
   htmlBody,
   pdfBuffer,
   pdfFilename,
+  quoteId,
+  identity,
+  requestId,
 }) {
   return sendEmail(to, subject, textMessage, htmlBody, [
     {
       filename: pdfFilename,
       content: pdfBuffer,
     },
-  ]);
+  ], { kind: "quote", entityId: quoteId, identity, requestId,
+    guard: { documentKind: "quote", entityId: quoteId } });
 }

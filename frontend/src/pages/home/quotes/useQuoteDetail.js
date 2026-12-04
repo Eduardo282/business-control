@@ -13,8 +13,9 @@ export { getQuoteFolio, getQuoteFileToken };
  * Composed hook for Quote Detail page.
  * Orchestrates sub-hooks for loading, PDF generation, email sending, and portal configurations.
  * @param {string|number} id
+ * @param {boolean} [isPortal=false]
  */
-export function useQuoteDetail(id) {
+export function useQuoteDetail(id, isPortal = false) {
   const quotePreviewRef = useRef(null);
   const [registeringQuote, setRegisteringQuote] = useState(false);
   const { refreshNotifications } = useNotifications();
@@ -26,7 +27,7 @@ export function useQuoteDetail(id) {
     loading,
     error,
     load,
-  } = useQuoteStatus(id);
+  } = useQuoteStatus(id, isPortal);
 
   // 2. PDF & Document Generation Hook
   const {
@@ -42,17 +43,20 @@ export function useQuoteDetail(id) {
     sendingEmail,
     emailError,
     emailSuccess,
+    emailNoticeType,
+    pendingEmailDraft,
     sendingToContact,
     quickNotice,
     setQuickNotice,
     handleSendEmail,
     handleSendToQuoteContact,
   } = useQuoteEmail(quote, buildPdfFromSnapshot, (emailResult) => {
+    if (!emailResult?.success || !emailResult.email_sent_at) return;
     setQuote((current) =>
       current
         ? {
             ...current,
-            email_sent_at: emailResult?.email_sent_at || new Date().toISOString(),
+            email_sent_at: emailResult.email_sent_at,
             status: getQuoteStatusAfterSend(current.status),
           }
         : current,
@@ -95,6 +99,8 @@ export function useQuoteDetail(id) {
     sendingEmail,
     emailError,
     emailSuccess,
+    emailNoticeType,
+    pendingEmailDraft,
     sendingToContact,
     registeringQuote,
     quickNotice,

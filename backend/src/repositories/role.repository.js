@@ -3,6 +3,7 @@
  * Centraliza TODAS las consultas SQL de roles.
  */
 import { pool } from "../config/db.js";
+import { runSessionChange } from "../security/sessionStore.js";
 
 /**
  * Lista todos los roles.
@@ -43,7 +44,6 @@ export async function  insertRole(name) {
  * @returns {Promise<void>}
  */
 export async function deleteRole(id) {
-  await pool.query("DELETE FROM roles WHERE id = ?", [id]);
+  await runSessionChange({ kind: "admin", roleId: id }, (connection) => connection.query("DELETE FROM roles WHERE id = ?", [id]));
 }
-
 

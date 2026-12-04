@@ -14,6 +14,9 @@ export default [
       "**/.pnpm-store/**",
       "playwright-report/**",
       "test-results/**",
+      "scratch/**",
+      "graphify-out/**",
+      ".atl/**",
     ],
   },
 

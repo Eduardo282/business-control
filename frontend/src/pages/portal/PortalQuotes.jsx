@@ -10,6 +10,7 @@ import {
 } from "../../actionsAPI/portal.api";
 import Swal from "sweetalert2";
 import { logger } from "../../services/logger";
+import { SESSION_REFRESH } from "../../services/session";
 import { getQuoteDisplayStatus } from "../../utils/quoteStatus";
 
 /* ── Reducer ─────────────────────────────────────────────── */
@@ -568,6 +569,10 @@ export default function PortalQuotes() {
         type: "UPDATE_QUOTE_STATUS",
         payload: { id: quote.id, status: nextStatus },
       });
+
+      window.dispatchEvent(
+        new CustomEvent(SESSION_REFRESH, { detail: { kind: "portal" } }),
+      );
 
       Swal.fire({
         title: isAccepting ? "Cotización aceptada" : "Cotización rechazada",

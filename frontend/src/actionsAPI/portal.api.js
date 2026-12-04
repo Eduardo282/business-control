@@ -1,11 +1,17 @@
 import { portalAxiosClient } from "./portalAxiosClient";
 import { gql } from "../utils/graphqlClient";
+import { beginSessionChange, clearSession, finishSessionChange, getSessionSnapshot, hydrateSession, wasSessionEnded } from "../services/session";
+import { staleSessionError } from "../services/authTransport";
+import { withSessionCookieLock } from "../services/sessionCookieLock";
+import { withSalesInvalidation } from "../services/salesCacheMutation";
 
 export async function loginContactApi(email, password) {
   const query = `
     mutation LoginContact($email: String!, $password: String!) {
       loginContact(email: $email, password: $password) {
-        token
+        csrf_token
+        expires_at
+        session_id
         contact {
           id
           full_name
@@ -16,8 +22,15 @@ export async function loginContactApi(email, password) {
     }
   `;
 
-  const data = await gql(query, { email, password }, portalAxiosClient);
-  return data.loginContact;
+  return withSessionCookieLock("portal", async (cookieOperation) => {
+    const snapshot = beginSessionChange("portal");
+    try {
+      const data = await gql(query, { email, password }, portalAxiosClient, { cookieOperation });
+      if (!hydrateSession("portal", { user: data.loginContact.contact, csrfToken: data.loginContact.csrf_token,
+        expiresAt: data.loginContact.expires_at, sessionId: data.loginContact.session_id }, snapshot)) throw staleSessionError();
+      return data.loginContact;
+    } finally { finishSessionChange(snapshot); }
+  });
 }
 
 export async function getContactDataApi(contactId) {
@@ -81,38 +94,71 @@ export async function listPortalQuotesApi() {
   return data.quotes;
 }
 
-export async function listPortalSalesApi() {
-  const query = `
-    query {
-      sales {
-        id
-        folio
-        created_at
-        total
-        status
-        portal_sent_at
-        quote {
+export async function listPortalSalesApi(pagination = {}) {
+  const hasPagination = pagination.limit !== undefined || pagination.offset !== undefined;
+  const query = hasPagination
+    ? `
+      query ListPortalSales($limit: Int, $offset: Int) {
+        sales(limit: $limit, offset: $offset) {
           id
           folio
-        }
-        items {
-          id
-          quantity
+          created_at
           total
-          product {
+          status
+          portal_sent_at
+          quote {
             id
             folio
-            name
+          }
+          items {
+            id
+            quantity
+            total
+            product {
+              id
+              folio
+              name
+            }
           }
         }
       }
-    }
-  `;
-  const data = await gql(query, {}, portalAxiosClient);
+    `
+    : `
+      query {
+        sales {
+          id
+          folio
+          created_at
+          total
+          status
+          portal_sent_at
+          quote {
+            id
+            folio
+          }
+          items {
+            id
+            quantity
+            total
+            product {
+              id
+              folio
+              name
+            }
+          }
+        }
+      }
+    `;
+  const variables = {};
+  if (hasPagination) {
+    if (pagination.limit !== undefined && pagination.limit !== null) variables.limit = pagination.limit;
+    if (pagination.offset !== undefined && pagination.offset !== null) variables.offset = pagination.offset;
+  }
+  const data = await gql(query, variables, portalAxiosClient);
   return data.sales;
 }
 
-export async function getPortalSaleApi(id) {
+export async function getPortalSaleApi(id, config) {
   const query = `
     query GetPortalSale($id: ID!) {
       sale(id: $id) {
@@ -160,7 +206,7 @@ export async function getPortalSaleApi(id) {
       }
     }
   `;
-  const data = await gql(query, { id }, portalAxiosClient);
+  const data = config ? await gql(query, { id }, portalAxiosClient, config) : await gql(query, { id }, portalAxiosClient);
   return data.sale;
 }
 
@@ -170,8 +216,7 @@ export async function deletePortalSaleApi(id) {
       deletePortalSale(id: $id)
     }
   `;
-  const data = await gql(query, { id }, portalAxiosClient);
-  return data.deletePortalSale;
+  return withSalesInvalidation(async () => (await gql(query, { id }, portalAxiosClient)).deletePortalSale, { kind: "portal" });
 }
 
 export async function listPortalProductsApi() {
@@ -262,12 +307,17 @@ export async function updatePortalQuoteRequestApi(id, items) {
 }
 
 export async function changePortalPasswordApi(contactId, currentPassword, newPassword) {
+  const snapshot = getSessionSnapshot("portal");
   const query = `
     mutation ChangePortalPassword($contactId: ID!, $currentPassword: String!, $newPassword: String!) {
       changePortalPassword(contactId: $contactId, currentPassword: $currentPassword, newPassword: $newPassword)
     }
   `;
-  const data = await gql(query, { contactId, currentPassword, newPassword }, portalAxiosClient);
+  const expectedRevocation = { kind: snapshot.kind, sessionId: snapshot.sessionId, generation: snapshot.generation };
+  const data = await gql(query, { contactId, currentPassword, newPassword }, portalAxiosClient, { expectedRevocation });
+  if (data.changePortalPassword && !clearSession("portal", snapshot) && !wasSessionEnded(snapshot)) {
+    throw staleSessionError();
+  }
   return data.changePortalPassword;
 }
 

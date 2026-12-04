@@ -39,8 +39,6 @@ export default function Login() {
 
     try {
       const res = await loginApi(email, password);
-      localStorage.setItem("bc_token", res.token);
-
       notificationService.toast({ title: `Bienvenido, ${res.user.full_name}` });
 
       setUser(res.user);

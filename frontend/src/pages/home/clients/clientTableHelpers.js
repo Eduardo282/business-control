@@ -1,9 +1,41 @@
 import { normalizeSearchText } from "../../../utils/formatters";
 import {
+  DEFAULT_CLIENT_COLUMN_LABELS,
   DEFAULT_VISIBLE_CLIENT_COLUMNS,
   FIXED_MAIN_COLUMNS_COUNT,
   QUICK_FILTER_FIELDS,
+  STANDARD_CLIENT_DETAIL_COLUMNS,
+  SYSTEM_CLIENT_COLUMNS,
 } from "./clientConstants";
+
+const SYSTEM_CLIENT_COLUMNS_SET = new Set(SYSTEM_CLIENT_COLUMNS);
+
+function toBackendDefaultLabel(columnName) {
+  return String(columnName || "")
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function resolveClientColumnLabel(column, columnLabelOverrides = {}) {
+  const override = columnLabelOverrides?.[column.name];
+  if (override) return override;
+
+  const fallbackSpanishLabel = DEFAULT_CLIENT_COLUMN_LABELS[column.name];
+  if (fallbackSpanishLabel) {
+    const rawLabel = String(column.label || "").trim();
+    if (
+      !rawLabel ||
+      rawLabel === column.name ||
+      rawLabel === toBackendDefaultLabel(column.name)
+    ) {
+      return fallbackSpanishLabel;
+    }
+  }
+
+  return column.label || DEFAULT_CLIENT_COLUMN_LABELS[column.name] || column.name;
+}
 
 export function hasValue(value) {
   return value !== null && value !== undefined && String(value).trim() !== "";
@@ -47,7 +79,7 @@ export function resolveDetailHostColumn(
 
 export function getFilterableColumns(dynamicColumns = []) {
   return dynamicColumns.filter(
-    (column) => column.name && column.name !== "portal_password_hash",
+    (column) => column.name && !SYSTEM_CLIENT_COLUMNS_SET.has(column.name),
   );
 }
 
@@ -107,20 +139,13 @@ export function filterPickerOptions(options, search) {
   );
 }
 
-export function getFixedMainColumnNames(excelViewColumns) {
-  if (Array.isArray(excelViewColumns) && excelViewColumns.length) {
-    const excelOrdered = excelViewColumns.filter(
-      (name, index, columns) =>
-        !!name &&
-        name !== "portal_password_hash" &&
-        columns.indexOf(name) === index,
-    );
-
-    if (excelOrdered.length) {
-      return excelOrdered.slice(0, FIXED_MAIN_COLUMNS_COUNT);
-    }
-  }
-
+/**
+ * Main table columns are always the core client fields (business name, RFC,
+ * main email and mobile). The order of the last imported Excel only affects
+ * the detail panel; otherwise any imported header (for example contact-style
+ * columns) could replace the core fields and leave the main row empty.
+ */
+export function getFixedMainColumnNames() {
   return DEFAULT_VISIBLE_CLIENT_COLUMNS.slice(0, FIXED_MAIN_COLUMNS_COUNT);
 }
 
@@ -130,30 +155,34 @@ export function getTableColumnsFromView({
   columnLabelOverrides,
   fixedMainColumnNames,
 }) {
-  let nextColumns = filterableColumns;
+  const columnsByName = new Map(
+    filterableColumns.map((column) => [column.name, column]),
+  );
+  const seenNames = new Set();
+  const orderedColumns = [];
+
+  const pushColumnByName = (columnName) => {
+    if (!columnName || seenNames.has(columnName)) return;
+    const column = columnsByName.get(columnName);
+    if (!column) return;
+    seenNames.add(columnName);
+    orderedColumns.push(column);
+  };
+
+  fixedMainColumnNames.forEach(pushColumnByName);
+  STANDARD_CLIENT_DETAIL_COLUMNS.forEach(pushColumnByName);
 
   if (Array.isArray(excelViewColumns) && excelViewColumns.length) {
-    const columnsByName = new Map(
-      filterableColumns.map((column) => [column.name, column]),
-    );
-    const fixedColumns = fixedMainColumnNames
-      .map((columnName) => columnsByName.get(columnName))
-      .filter(Boolean);
-    const fixedColumnsSet = new Set(
-      fixedColumns.map((column) => column.name),
-    );
-    const excelSubset = excelViewColumns
-      .map((columnName) => columnsByName.get(columnName))
-      .filter(Boolean)
-      .filter((column) => !fixedColumnsSet.has(column.name));
-    const mergedColumns = [...fixedColumns, ...excelSubset];
-
-    if (mergedColumns.length) nextColumns = mergedColumns;
+    excelViewColumns.forEach(pushColumnByName);
   }
+
+  filterableColumns.forEach((column) => pushColumnByName(column.name));
+
+  const nextColumns = orderedColumns.length ? orderedColumns : filterableColumns;
 
   return nextColumns.map((column) => ({
     ...column,
-    label: columnLabelOverrides[column.name] || column.label,
+    label: resolveClientColumnLabel(column, columnLabelOverrides),
   }));
 }
 

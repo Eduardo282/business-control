@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { User, Mail, Phone, Lock, Shield, CircleHelp } from "@icons";
-import { registerUserApi, verifyMasterPasswordApi } from "../../actionsAPI/auth.api";
+import { registerUserApi, createMasterGrantApi } from "../../actionsAPI/auth.api";
 import { notificationService } from "../../services/notificationService";
 import {
   PASSWORD_REQUIREMENTS_MESSAGE,
@@ -65,15 +65,22 @@ export default function Register() {
     });
 
     if (result.isConfirmed) {
-      const isCorrect = await verifyMasterPasswordApi(result.value);
-      if (isCorrect) {
-        const token = Date.now() + "_" + Math.random();
-        sessionStorage.setItem("roles_access_key", token);
-        navigate("/roles", { state: { roles_access_key: token } });
-      } else {
+      try {
+        const isCorrect = await createMasterGrantApi(result.value);
+        if (isCorrect) {
+          const token = Date.now() + "_" + Math.random();
+          sessionStorage.setItem("roles_access_key", token);
+          navigate("/roles", { state: { roles_access_key: token } });
+        } else {
+          notificationService.error(
+            "Incorrect password",
+            "You do not have permission to access this section.",
+          );
+        }
+      } catch (err) {
         notificationService.error(
-          "Incorrect password",
-          "You do not have permission to access this section.",
+          "Connection error",
+          err.message || "The password could not be verified.",
         );
       }
     }

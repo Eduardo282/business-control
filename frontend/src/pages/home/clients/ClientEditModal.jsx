@@ -4,6 +4,7 @@ import { X } from "@icons";
 import Input from "../../../components/ui/Input";
 import { updateClientApi, updateClientDynamicApi } from "../../../actionsAPI/clients.api";
 import { notificationService } from "../../../services/notificationService";
+import { SYSTEM_CLIENT_COLUMNS } from "./clientConstants";
 
 const STATIC_FIELDS = new Set([
   "business_name",
@@ -16,14 +17,7 @@ const STATIC_FIELDS = new Set([
   "ciudad"
 ]);
 
-const EXCLUDED_COLUMNS = new Set([
-  "id",
-  "created_at",
-  "updated_at",
-  "created_by_user_id",
-  "portal_password_hash",
-  "deleted_at"
-]);
+const EXCLUDED_COLUMNS = new Set(SYSTEM_CLIENT_COLUMNS);
 
 export default function ClientEditModal({ isOpen, onClose, client, onSuccess, dynamicColumns = [] }) {
   const [formData, setFormData] = useState({});

@@ -38,6 +38,11 @@ describe("formatters", () => {
 });
 
 describe("gql", () => {
+  it.each([401, 403, 404, 503])("preserves HTTP %s for cached-detail failure classification", async (status) => {
+    const client = { post: vi.fn().mockRejectedValue({ message: "HTTP failure", response: { status, data: {} } }) };
+    await expect(gql("query Sale", {}, client)).rejects.toMatchObject({ status });
+  });
+
   it("returns GraphQL data when the response has no errors", async () => {
     const client = {
       post: vi.fn().mockResolvedValue({ data: { data: { ok: true } } }),

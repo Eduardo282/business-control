@@ -1,24 +1,8 @@
-import { readFileSync, existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { applyDatabaseTestEnvironment } from "../../backend/tests/helpers/testEnvironment.js";
 
-function loadBackendEnv() {
-  const envPath = "backend/.env";
-  if (!existsSync(envPath)) return {};
-  const loaded = {};
-  for (const line of readFileSync(envPath, "utf8").split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) continue;
-    const index = trimmed.indexOf("=");
-    if (index === -1) continue;
-    const key = trimmed.slice(0, index).trim();
-    const value = trimmed.slice(index + 1).trim().replace(/^['"]|['"]$/g, "");
-    if (key && process.env[key] === undefined) process.env[key] = value;
-    loaded[key] = process.env[key];
-  }
-  return loaded;
-}
-
-loadBackendEnv();
-const databaseName = process.env.MYSQL_TEST_DATABASE || process.env.E2E_MYSQL_DATABASE || "business_control_test";
+applyDatabaseTestEnvironment();
+const databaseName = process.env.MYSQL_TEST_DATABASE;
 
 process.env.NODE_ENV = "test";
 process.env.RUN_INTEGRATION_TESTS = "true";
@@ -32,5 +16,5 @@ const { ensureTestDatabase, prepareIsolatedTestDatabase } = await import("../../
 
 await ensureTestDatabase(databaseName);
 await prepareIsolatedTestDatabase();
-process.chdir("backend");
+process.chdir(fileURLToPath(new URL("../../backend/", import.meta.url)));
 await import("../../backend/src/index.js");

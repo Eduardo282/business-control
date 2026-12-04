@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   filterContacts,
+  getClientGeneralColumns,
+  getClientGeneralFields,
   getContactColumnsFromView,
   getContactEditableColumns,
   getContactFilterOptions,
@@ -11,6 +13,59 @@ import {
 } from "./clientDetailHelpers";
 
 describe("client detail layout helpers", () => {
+  it("hides stray contact/system columns from client general details and omits empty custom fields", () => {
+    const dynamicColumns = [
+      { name: "business_name", label: "RAZÓN SOCIAL" },
+      { name: "nombre_completo", label: "NOMBRE COMPLETO" },
+      { name: "correo_electronico", label: "CORREO ELECTRÓNICO" },
+      { name: "puesto", label: "PUESTO" },
+      { name: "has_client_portal_access", label: "HAS CLIENT PORTAL ACCESS" },
+      { name: "is_active", label: "IS ACTIVE" },
+      { name: "rfc", label: "RFC" },
+      { name: "email1", label: "CORREO PRINCIPAL" },
+      { name: "celular", label: "CELULAR" },
+      { name: "giro_comercial", label: "Giro Comercial" },
+      { name: "sector", label: "Sector" },
+    ];
+
+    const generalColumns = getClientGeneralColumns(dynamicColumns, [
+      "business_name",
+      "nombre_completo",
+      "correo_electronico",
+      "puesto",
+    ]);
+
+    expect(generalColumns.map((col) => col.name)).toEqual([
+      "business_name",
+      "rfc",
+      "email1",
+      "celular",
+      "giro_comercial",
+      "sector",
+    ]);
+
+    const fields = getClientGeneralFields(
+      {
+        business_name: "Administradora JMJ7",
+        rfc: "LACT010712XM0",
+        email1: "contacto@lacteos.test",
+        celular: "",
+        giro_comercial: "Alimentos",
+        sector: "",
+      },
+      generalColumns,
+      {},
+    );
+
+    expect(fields).toEqual([
+      { name: "business_name", label: "RAZÓN SOCIAL", value: "Administradora JMJ7" },
+      { name: "rfc", label: "RFC", value: "LACT010712XM0" },
+      { name: "email1", label: "CORREO PRINCIPAL", value: "contacto@lacteos.test" },
+      { name: "celular", label: "CELULAR", value: "—" },
+      { name: "giro_comercial", label: "Giro Comercial", value: "Alimentos" },
+    ]);
+  });
+
   it("keeps address-like fields and the orphan compact field full width", () => {
     expect(isClientFieldFullWidth("shipping_address")).toBe(true);
     expect(

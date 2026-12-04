@@ -1,5 +1,8 @@
 import { axiosClient } from "./axiosClient";
 import { gql } from "../utils/graphqlClient";
+import { withSalesInvalidation } from "../services/salesCacheMutation";
+
+const SALES_CLIENT_FIELDS = ["business_name", "rfc", "address", "ciudad", "codigo_postal"];
 
 const graphQlBaseUrl =
   import.meta.env.VITE_API_URL || "http://localhost:4000/graphql";
@@ -13,23 +16,42 @@ function restUrl(path) {
  * Fetches the full list of backoffice clients.
  * @returns {Promise<Array<object>>} List of client records.
  */
-export async function listClientsApi() {
-  const query = `
-    query {
-      clients {
-        id
-        business_name
-        rfc
-        email1
-        email2
-        celular
-        telefono
-        codigo_postal
-        ciudad
+export async function listClientsApi(pagination = {}) {
+  const hasPagination = pagination.limit !== undefined || pagination.offset !== undefined;
+  const query = hasPagination
+    ? `
+      query ListClients($limit: Int, $offset: Int) {
+        clients(limit: $limit, offset: $offset) {
+          id
+          business_name
+          rfc
+          email1
+          email2
+          celular
+          telefono
+          codigo_postal
+          ciudad
+        }
       }
-    }
-  `;
-  const data = await gql(query);
+    `
+    : `
+      query {
+        clients {
+          id
+          business_name
+          rfc
+          email1
+          email2
+          celular
+          telefono
+          codigo_postal
+          ciudad
+        }
+      }
+    `;
+  const data = hasPagination
+    ? await gql(query, { limit: pagination.limit, offset: pagination.offset })
+    : await gql(query);
   return data.clients;
 }
 
@@ -186,8 +208,8 @@ export async function updateClientApi(id, input) {
       }
     }
   `;
-  const data = await gql(query, { id, input });
-  return data.updateClient;
+  return withSalesInvalidation(async () => (await gql(query, { id, input })).updateClient,
+    { input, fields: SALES_CLIENT_FIELDS, summaryFields: ["business_name"] });
 }
 
 /**
@@ -201,8 +223,7 @@ export async function deleteClientApi(id) {
       deleteClient(id: $id)
     }
   `;
-  const data = await gql(query, { id });
-  return data.deleteClient;
+  return withSalesInvalidation(async () => (await gql(query, { id })).deleteClient);
 }
 
 /**
@@ -234,8 +255,13 @@ export async function bulkCreateClientsApi(inputs) {
  * Fetches dynamic client custom attributes schema via REST endpoint.
  * @returns {Promise<object>} Dynamic schema configuration.
  */
-export async function listClientsDynamicApi() {
-  const { data } = await axiosClient.get(restUrl("/api/clients/dynamic"));
+export async function listClientsDynamicApi(params = {}) {
+  const queryParams = new URLSearchParams();
+  if (params?.limit !== undefined && params?.limit !== null) queryParams.set("limit", params.limit);
+  if (params?.offset !== undefined && params?.offset !== null) queryParams.set("offset", params.offset);
+  const queryStr = queryParams.toString();
+  const url = restUrl(`/api/clients/dynamic${queryStr ? `?${queryStr}` : ""}`);
+  const { data } = await axiosClient.get(url);
   return data;
 }
 
@@ -246,11 +272,12 @@ export async function listClientsDynamicApi() {
  * @returns {Promise<object>} Response payload.
  */
 export async function updateClientDynamicApi(id, input) {
-  const { data } = await axiosClient.put(
+  return withSalesInvalidation(async () => { const { data } = await axiosClient.put(
     restUrl(`/api/clients/${id}/dynamic`),
     input,
   );
   return data;
+  }, { input, fields: SALES_CLIENT_FIELDS, summaryFields: ["business_name"] });
 }
 
 /**
@@ -260,11 +287,12 @@ export async function updateClientDynamicApi(id, input) {
  */
 export async function importClientsFromDriveApi(fileUrl) {
   try {
-    const { data } = await axiosClient.post(
+    return await withSalesInvalidation(async () => { const { data } = await axiosClient.post(
       restUrl("/api/clients/import-drive"),
       { fileUrl },
     );
     return data;
+    });
   } catch (error) {
     const message =
       error?.response?.data?.message ||
@@ -281,11 +309,12 @@ export async function importClientsFromDriveApi(fileUrl) {
  */
 export async function importClientsFromLocalApi(fileBase64) {
   try {
-    const { data } = await axiosClient.post(
+    return await withSalesInvalidation(async () => { const { data } = await axiosClient.post(
       restUrl("/api/clients/import-local-base64"),
       { fileBase64 },
     );
     return data;
+    });
   } catch (error) {
     const message =
       error?.response?.data?.message ||

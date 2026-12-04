@@ -31,13 +31,22 @@ export async function getConversation(id) {
 }
 
 export async function assignAgent(conversationId, agentUserId) {
-  await pool.execute(
+  const [result] = await pool.execute(
     `UPDATE support_conversations
      SET agent_user_id = ?, status = 'ACTIVE', updated_at = NOW()
      WHERE id = ? AND status = 'WAITING'`,
     [agentUserId, conversationId]
   );
+  if (!result.affectedRows) return null;
   return getConversation(conversationId);
+}
+
+export async function rateConversation(conversationId, rating) {
+  const [result] = await pool.execute(
+    "UPDATE support_conversations SET rating = ?, updated_at = NOW() WHERE id = ? AND status = 'CLOSED'",
+    [rating, conversationId],
+  );
+  return result.affectedRows > 0;
 }
 
 export async function closeConversation(conversationId, rating = null) {

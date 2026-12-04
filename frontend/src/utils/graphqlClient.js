@@ -13,19 +13,23 @@ import { axiosClient } from "../actionsAPI/axiosClient";
  * @returns {Promise<T>} The `data` payload returned by the GraphQL execution.
  * @throws {Error & { code?: string, details?: unknown, errors?: unknown[] }} Custom GraphQL or network error.
  */
-export async function gql(query, variables = {}, client = axiosClient) {
+export async function gql(query, variables = {}, client = axiosClient, config) {
   let response;
   try {
-    response = await client.post("", { query, variables });
+    response = config ? await client.post("", { query, variables }, config) : await client.post("", { query, variables });
   } catch (axiosError) {
     const message =
       axiosError.response?.data?.errors?.[0]?.message ||
+      axiosError.response?.data?.error ||
       axiosError.message ||
       "Error de conexión con el servidor.";
     const error = new Error(message);
+    error.status = axiosError.response?.status;
     error.code =
       axiosError.response?.data?.errors?.[0]?.extensions?.code ||
-      (axiosError.response?.status === 401 ? "UNAUTHENTICATED" : "NETWORK_ERROR");
+      axiosError.response?.data?.code ||
+      (axiosError.response?.status === 401 ? "UNAUTHENTICATED" :
+        ["SESSION_CHANGED", "COOKIE_COORDINATION_UNAVAILABLE"].includes(axiosError.code) ? axiosError.code : "NETWORK_ERROR");
     error.details = axiosError.response?.data?.errors?.[0]?.extensions?.details;
     error.errors = axiosError.response?.data?.errors || [];
     throw error;

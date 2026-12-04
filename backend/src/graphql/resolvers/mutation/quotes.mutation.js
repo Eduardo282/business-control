@@ -16,6 +16,8 @@ import { rejectPortalQuoteAction } from "../../../modules/quotes/quoteActions.js
 import { rejectQuoteAction } from "../../../modules/quotes/quoteActions.js";
 import { updateQuoteStatusAction } from "../../../modules/quotes/quoteActions.js";
 import { registerQuoteAction } from "../../../modules/quotes/quoteActions.js";
+import { withPdfErrors } from "../../pdfErrors.js";
+import { withEmailErrors } from "../../emailErrors.js";
 
 export const createQuote = async (_parent, { input }, ctx) => {
   requireRoles(ctx.user, ["ADMIN", "VENTAS"]);
@@ -35,15 +37,16 @@ export const deleteQuote = async (_parent, { id }, ctx) => {
 
 export const sendQuoteEmail = async (
   _parent,
-  { quote_id, contact_email, message },
+  { quote_id, contact_email, message, request_id },
   ctx,
 ) => {
   requireRoles(ctx.user, ["ADMIN", "VENTAS"]);
-  return sendQuoteEmailAction({
+  return withEmailErrors(() => withPdfErrors(() => sendQuoteEmailAction({
     quote_id,
     contact_email,
     message,
-  });
+    request_id,
+  })));
 };
 
 

@@ -3,25 +3,106 @@ import { describe, expect, it } from "vitest";
 import {
   buildExportColumns,
   filterClients,
+  getDetailColumns,
+  getFilterableColumns,
   getFixedMainColumnNames,
   getFilterPickerOptions,
   getPrimaryTableColumns,
+  getTableColumnsFromView,
   groupDetailColumnsByPrimary,
   sortClientRowsForExcelView,
 } from "./clientTableHelpers";
 
 describe("clientTableHelpers", () => {
-  it("keeps four unique Excel columns as the fixed table columns", () => {
+  it("excludes system and contact-only columns from filterable client columns", () => {
     expect(
-      getFixedMainColumnNames([
+      getFilterableColumns([
+        { name: "id" },
+        { name: "business_name" },
+        { name: "rfc" },
+        { name: "has_client_portal_access" },
+        { name: "has_portal_access" },
+        { name: "is_active" },
+        { name: "is_deleted" },
+        { name: "nombre_completo" },
+        { name: "correo_electronico" },
+        { name: "puesto" },
+        { name: "created_at" },
+        { name: "updated_at" },
+        { name: "created_by_user_id" },
+        { name: "portal_password_hash" },
+      ]).map((column) => column.name),
+    ).toEqual(["business_name", "rfc"]);
+  });
+
+  it("always uses the core client fields as the fixed table columns", () => {
+    expect(getFixedMainColumnNames()).toEqual([
+      "business_name",
+      "rfc",
+      "email1",
+      "celular",
+    ]);
+  });
+
+  it("keeps core fields in the main row and preserves standard client details when Excel order starts with other headers", () => {
+    const filterableColumns = getFilterableColumns(
+      [
         "business_name",
         "rfc",
-        "business_name",
         "email1",
+        "email2",
         "celular",
+        "telefono",
+        "codigo_postal",
         "ciudad",
-      ]),
-    ).toEqual(["business_name", "rfc", "email1", "celular"]);
+        "nombre_completo",
+        "correo_electronico",
+        "puesto",
+        "giro_comercial",
+      ].map((name) => ({ name, label: name })),
+    );
+    const excelViewColumns = [
+      "business_name",
+      "nombre_completo",
+      "correo_electronico",
+      "puesto",
+      "giro_comercial",
+    ];
+    const fixedMainColumnNames = getFixedMainColumnNames();
+    const tableColumns = getTableColumnsFromView({
+      filterableColumns,
+      excelViewColumns,
+      columnLabelOverrides: {},
+      fixedMainColumnNames,
+    });
+    const primaryColumns = getPrimaryTableColumns(
+      tableColumns,
+      fixedMainColumnNames,
+    );
+
+    expect(primaryColumns.map((column) => column.name)).toEqual([
+      "business_name",
+      "rfc",
+      "email1",
+      "celular",
+    ]);
+    expect(primaryColumns.map((column) => column.label)).toEqual([
+      "Razón Social",
+      "RFC",
+      "Correo Principal",
+      "Celular",
+    ]);
+    expect(
+      getDetailColumns(tableColumns, primaryColumns).map(
+        (column) => column.name,
+      ),
+    ).toEqual([
+      "ciudad",
+      "telefono",
+      "email2",
+      "codigo_postal",
+      "giro_comercial",
+    ]);
   });
 
   it("fills missing fixed columns from the configured table order", () => {

@@ -61,6 +61,28 @@ export const CONTACT_FALLBACK_COLUMNS = [
   { name: "is_active", label: CONTACT_FIELD_LABELS.is_active, type: "tinyint" },
 ];
 
+export const CORE_CLIENT_GENERAL_COLUMNS = [
+  "business_name",
+  "rfc",
+  "email1",
+  "celular",
+  "telefono",
+  "email2",
+  "codigo_postal",
+  "ciudad",
+];
+
+export const CLIENT_FIELD_LABELS = {
+  business_name: "Razón Social",
+  rfc: "RFC",
+  email1: "Correo Principal",
+  email2: "Correo Secundario",
+  celular: "Celular",
+  telefono: "Teléfono",
+  codigo_postal: "Código Postal",
+  ciudad: "Ciudad",
+};
+
 export const CLIENT_DETAIL_HIDDEN_FIELDS = new Set([
   "id",
   "created_at",
@@ -69,8 +91,16 @@ export const CLIENT_DETAIL_HIDDEN_FIELDS = new Set([
   "address",
   "direccion",
   "has_client_portal_access",
+  "has_portal_access",
   "is_active",
+  "is_deleted",
+  "deleted_at",
   "portal_password_hash",
+  "nombre_completo",
+  "full_name",
+  "correo_electronico",
+  "puesto",
+  "position_title",
 ]);
 
 export const CLIENT_DETAIL_FULL_WIDTH_FIELDS = new Set([

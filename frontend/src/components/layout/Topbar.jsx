@@ -4,10 +4,10 @@ import Swal from "sweetalert2";
 import { useAuth } from "../../hooks/useAuth";
 import { useNotifications } from "../../context/NotificationContext.jsx";
 import { logger } from "../../services/logger";
+import { logoutSession } from "../../services/authTransport";
 import ThemeToggle from "./ThemeToggle";
 import { Bell, Check, XCircle, ChevronLeft, ChevronRight, X } from "@icons";
 import {
-  getUnreadQuoteRequestsApi,
   markQuoteNotificationReadApi,
   rejectQuoteApi,
   dismissQuoteNotificationApi,
@@ -43,7 +43,8 @@ function getQuoteNotificationMessage(notif) {
 const getReloadId = () => Date.now();
 
 export default function Topbar() {
-  const { user, setUser } = useAuth();
+  const { user } = useAuth();
+  const [loggingOut, setLoggingOut] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
   const isHome = location.pathname === "/";
@@ -233,7 +234,11 @@ export default function Topbar() {
   // Verificar si estamos en detalle de cliente
   const clientMatch = matchPath("/clientes/:id", location.pathname);
 
-  const logout = () => {
+  const logout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logoutSession("admin");
     const Toast = Swal.mixin({
       toast: true,
       position: "top-end",
@@ -247,8 +252,11 @@ export default function Topbar() {
       title: "Sesión cerrada correctamente",
     });
 
-    localStorage.removeItem("bc_token");
-    setUser(null);
+    } catch (error) {
+      Swal.fire({ icon: "error", title: "No se confirmó el cierre de sesión", text: error.message });
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   const notifPageSize = 5;
@@ -512,6 +520,7 @@ export default function Topbar() {
         {/* Logout button */}
         <button
           onClick={logout}
+          disabled={loggingOut}
           className="rounded-xl border border-zinc-300 bg-white px-4 py-2 text-sm font-semibold text-zinc-900 shadow-sm transition-colors duration-150 hover:border-zinc-400 hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d4ed8] focus-visible:ring-offset-2 dark:border-white/20 dark:bg-white/10 dark:text-zinc-100 dark:hover:border-white/30 dark:hover:bg-white/15 dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-dark-800">
           Cerrar Sesión
         </button>

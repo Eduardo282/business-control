@@ -8,32 +8,29 @@ import App from "./App.jsx";
 import "./styles/index.css";
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { initializeTheme } from "./context/theme.js";
+import { removeLegacySessionTokens } from "./services/session";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { bindSessionQueryClient } from "./services/sessionQueryCache";
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
-      retry: 1,
+      retry: (failureCount, error) => failureCount < 1 && ![
+        "UNAUTHENTICATED", "SESSION_CHANGED", "CSRF_FAILURE", "CSRF_INVALID", "RATE_LIMITED", "COOKIE_COORDINATION_UNAVAILABLE",
+        "QUERY_COST_LIMIT", "QUERY_INPUT_LIMIT", "QUERY_RESULT_LIMIT",
+      ].includes(error?.code),
       staleTime: 5 * 60 * 1000, //5 minutes
     },
   },
 });
+bindSessionQueryClient(queryClient);
 
 // Apply the validated route-specific preference before React mounts to avoid
 // a light/dark first-paint flash.
 initializeTheme();
  
-// Permite que herramientas de auditoria en desarrollo inyecten sesion
-// sin tocar rutas de login ni modales protegidos.
-if (import.meta.env.DEV) {
-  const params = new URLSearchParams(window.location.search);
-  const auditToken = params.get("lh_token");
-
-  if (auditToken) {
-    localStorage.setItem("bc_token", auditToken);
-  }
-}
+removeLegacySessionTokens();
 
 import { HelmetProvider } from "react-helmet-async";
 import { NotificationProvider } from "./context/NotificationContext.jsx";

@@ -3,6 +3,7 @@
  * Centraliza las consultas, inserciones y actualizaciones de clientes en MySQL.
  */
 import { pool } from "../config/db.js";
+import { runSessionChange } from "../security/sessionStore.js";
 import { normalizePagination } from "./pagination.js";
 
 /**
@@ -26,13 +27,23 @@ export async function findClientById(id, queryRunner = pool) {
  * @returns {Promise<object[]>}
  */
 export async function listClients(pagination = {}, queryRunner = pool) {
-  const { limit, offset } = normalizePagination(pagination);
-  const [rows] = await queryRunner.query(
+  const runner = typeof pagination?.query === "function" ? pagination : queryRunner;
+  const paging = typeof pagination?.query === "function" ? {} : pagination;
+  const page = normalizePagination(paging);
+  if (page) {
+    const [rows] = await runner.query(
+      `SELECT id, business_name, rfc, email1, email2, celular, telefono, codigo_postal, ciudad
+       FROM clients
+       ORDER BY business_name ASC
+       LIMIT ? OFFSET ?`,
+      [page.limit, page.offset],
+    );
+    return rows;
+  }
+  const [rows] = await runner.query(
     `SELECT id, business_name, rfc, email1, email2, celular, telefono, codigo_postal, ciudad
      FROM clients
-     ORDER BY business_name ASC
-     LIMIT ? OFFSET ?`,
-    [limit, offset],
+     ORDER BY business_name ASC`,
   );
   return rows;
 }
@@ -119,11 +130,13 @@ export async function updateClient(id, data, queryRunner = pool) {
  * @returns {Promise<number>} Número de filas afectadas
  */
 export async function deleteClient(id, queryRunner = pool) {
-  const [result] = await queryRunner.query(
-    "DELETE FROM clients WHERE id = ?",
-    [id],
-  );
-  return result.affectedRows || 0;
+  return runSessionChange({ kind: "portal", clientId: id }, async (connection) => {
+    const [result] = await connection.query(
+      "DELETE FROM clients WHERE id = ?",
+      [id],
+    );
+    return result.affectedRows || 0;
+  }, queryRunner);
 }
 
 /**
@@ -420,14 +433,20 @@ export async function insertClientsDynamic(rows, columnNames, queryRunner = pool
  * @param {object} [queryRunner]
  * @returns {Promise<object[]>}
  */
-export async function listClientsDynamic(visibleColumnNames, orderBySql = "", queryRunner = pool) {
+export async function listClientsDynamic(visibleColumnNames, orderBySql = "", pagination = {}, queryRunner = pool) {
   if (!visibleColumnNames.length) return [];
+  const runner = typeof pagination?.query === "function" ? pagination : queryRunner;
+  const paging = typeof pagination?.query === "function" ? {} : pagination;
+  const page = normalizePagination(paging);
   
-  const sql = `
+  let sql = `
     SELECT ${visibleColumnNames.map(escapeIdentifier).join(",")}
     FROM ${escapeIdentifier("clients")}${orderBySql}
   `;
-  const [rows] = await queryRunner.query(sql);
+  if (page) {
+    sql += ` LIMIT ${page.limit} OFFSET ${page.offset}`;
+  }
+  const [rows] = await runner.query(sql);
   return rows;
 }
 
@@ -453,7 +472,7 @@ export async function updateClientDynamic(id, input, allowedNames, queryRunner =
     throw new Error("No hay campos válidos para actualizar.");
   }
 
-  await queryRunner.query(
+  const change = (connection) => connection.query(
     `
       UPDATE ${escapeIdentifier("clients")}
       SET ${updates.join(", ")}
@@ -461,6 +480,8 @@ export async function updateClientDynamic(id, input, allowedNames, queryRunner =
     `,
     params,
   );
+  if (Object.hasOwn(params, "is_deleted")) await runSessionChange({ kind: "portal", clientId: id }, change, queryRunner);
+  else await change(queryRunner);
 }
 
 /**

@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { getQuoteApi } from "../../../../actionsAPI/quotes.api";
 
-export function useQuoteStatus(id) {
+export function useQuoteStatus(id, isPortal = false) {
   const [quote, setQuote] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -9,7 +9,7 @@ export function useQuoteStatus(id) {
   const load = async () => {
     setLoading(true);
     try {
-      const data = await getQuoteApi(id);
+      const data = await getQuoteApi(id, { portal: isPortal });
       setQuote(data);
     } catch (e) {
       const msg =
@@ -24,7 +24,7 @@ export function useQuoteStatus(id) {
 
   useEffect(() => {
     if (id) load();
-  }, [id]);
+  }, [id, isPortal]);
 
   return {
     quote,

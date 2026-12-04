@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { getSocket } from "../../utils/socketManager.js";
+import { useSessionIdentity } from "../../hooks/useSessionIdentity";
 import { useNotifications } from "../../context/NotificationContext.jsx";
 import logo from "../../assets/logo.png";
 import {
@@ -36,7 +37,7 @@ function Item({
       className={({ isActive }) =>
         `relative flex items-center gap-3 rounded-xl px-4 py-3 font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1d4ed8] focus-visible:ring-offset-2 focus-visible:ring-offset-transparent dark:focus-visible:ring-blue-400 motion-reduce:transition-none ${
           isActive && !shouldDisableActive ?
-            "bg-white/70 dark:bg-white/15 text-[#1d4ed8] dark:text-blue-400 font-semibold shadow-glass-sm border border-white/90 dark:border-white/20 border-t-white dark:border-t-white/30 backdrop-blur-md"
+            "bg-white/70 dark:bg-white/15 text-[#aaaeb9] dark:text-[#b0b7c3] font-semibold shadow-glass-300 border border-white/90 dark:border-white/20 border-t-white dark:border-t-white/30 backdrop-blur-md"
           : "text-zinc-600 dark:text-zinc-400 hover:bg-white/50 dark:hover:bg-white/5 hover:text-zinc-900 dark:hover:text-zinc-100"
         }`
       }>
@@ -52,6 +53,7 @@ function Item({
 }
 
 export default function Sidebar({ role }) {
+  const session = useSessionIdentity("admin");
   const { notifications } = useNotifications();
   const pendingCount = notifications ? notifications.filter(n => n.status === "SOLICITADA" && !n.notification_read).length : 0;
   
@@ -60,10 +62,7 @@ export default function Sidebar({ role }) {
 
   useEffect(() => {
     if (!SUPPORT_ROLES.includes(role)) return;
-    const token = localStorage.getItem("bc_token");
-    if (!token) return;
-
-    const socket = getSocket(token);
+    const socket = getSocket("admin", session);
     if (!socket) return;
 
     const handleConnect = () => socket.emit("queue:list");
@@ -73,6 +72,8 @@ export default function Sidebar({ role }) {
     socket.on("connect", handleConnect);
     socket.on("queue:update", handleQueueUpdate);
     socket.on("disconnect", handleDisconnect);
+    // The shared socket may already be connected (e.g. after navigation), so "connect" won't fire again.
+    if (socket.connected) handleConnect();
 
     return () => {
       // No disconnect here as socket is shared
@@ -80,12 +81,12 @@ export default function Sidebar({ role }) {
       socket.off("queue:update", handleQueueUpdate);
       socket.off("disconnect", handleDisconnect);
     };
-  }, [role]);
+  }, [role, session]);
 
   return (
     <aside className="sticky top-0 z-40 flex h-screen w-64 flex-col border-r border-white/60 dark:border-white/10 bg-white/60 dark:bg-dark-900/60 px-4 pb-4 pt-5 text-zinc-800 shadow-glass-lg dark:shadow-[8px_0_32px_rgba(0,0,0,0.5)] backdrop-blur-xl transition-all duration-150 dark:text-zinc-100 motion-reduce:transition-none">
       {/* Rol actual */}
-      <div className="mb-5 px-3.5 py-2.5 rounded-2xl bg-white/60 dark:bg-white/[0.04] border border-white/80 dark:border-white/10 shadow-glass-sm backdrop-blur-md">
+      <div className="mb-5 px-3.5 py-2.5 rounded-2xl border border-white/80 dark:border-white/10 backdrop-blur-md">
         <div className="flex items-center justify-between gap-2">
           <div className="text-xs font-bold text-zinc-800 dark:text-zinc-200 tracking-wider uppercase whitespace-nowrap">
             {roleLabel}

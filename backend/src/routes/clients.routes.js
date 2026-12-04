@@ -9,9 +9,10 @@ import { requireBackofficeRole } from "../middlewares/requireBackofficeRole.midd
 
 const router = Router();
 
-router.get("/dynamic", requireBackofficeRole, async (_req, res) => {
+router.get("/dynamic", requireBackofficeRole, async (req, res) => {
   try {
-    const data = await listClientsDynamicAction();
+    const { limit, offset } = req.query;
+    const data = await listClientsDynamicAction({ limit, offset });
     return res.json(data);
   } catch (error) {
     return res.status(500).json({

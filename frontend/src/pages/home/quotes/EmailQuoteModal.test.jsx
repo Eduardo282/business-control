@@ -69,4 +69,19 @@ describe("EmailQuoteModal", () => {
     expect(screen.getByText("Correo inválido")).toBeVisible();
     expect(screen.getByText("Correo enviado")).toBeVisible();
   });
+
+  it("reopens the original pending message for consultation without editable replacement", async () => {
+    const onSubmit = vi.fn();
+    const pendingDraft = { quote_id: quote.id, contact_email: "custom@test.com", message: "Original custom message" };
+    const props = { quote, onClose() {}, onSubmit, pendingDraft, success: "Pending", noticeType: "warning" };
+    const view = render(<EmailQuoteModal {...props} isOpen />);
+    view.rerender(<EmailQuoteModal {...props} isOpen={false} />);
+    view.rerender(<EmailQuoteModal {...props} isOpen />);
+    expect(await screen.findByDisplayValue(pendingDraft.message)).toBeDisabled();
+    expect(screen.getByDisplayValue(pendingDraft.contact_email)).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Consultar correo" }));
+    expect(onSubmit).toHaveBeenCalledWith({ emailTo: pendingDraft.contact_email, emailMessage: pendingDraft.message });
+    view.rerender(<EmailQuoteModal {...props} pendingDraft={null} isOpen error="Validation failed" />);
+    expect(screen.getByDisplayValue(pendingDraft.message)).not.toBeDisabled();
+  });
 });

@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useOutletContext } from "react-router-dom";
-import { io } from "socket.io-client";
-import { getSocket } from "../../utils/socketManager.js";
+import { getSocket, createSocketSubscriptions } from "../../utils/socketManager.js";
+import { playNotificationTone } from "../../utils/notificationSound.js";
+import { useSessionIdentity } from "../../hooks/useSessionIdentity";
 import { logger } from "../../services/logger";
 import {
   Send,
@@ -15,13 +16,12 @@ import {
   AlertCircle,
 } from "@icons";
 
-const API_URL = import.meta.env.VITE_API_URL?.replace("/graphql", "") || "http://localhost:4000";
-
 /**
  * PortalSupport — Real-time support chat for the client portal.
  * Uses Socket.IO for instant bidirectional communication.
  */
 export default function PortalSupport() {
+  const session = useSessionIdentity("portal");
   const { contact } = useOutletContext();
   const socketRef = useRef(null);
   const [connected, setConnected] = useState(false);
@@ -54,26 +54,28 @@ export default function PortalSupport() {
 
   // ── Connect socket ──
   useEffect(() => {
-    const token = sessionStorage.getItem("bc_portal_token");
-    if (!token) return;
-
-    const s = getSocket(token);
+    const s = getSocket("portal", session);
     if (!s) return;
+    const subscriptions = createSocketSubscriptions(s);
+    const { on } = subscriptions;
+    setConnected(s.connected);
 
-    s.on("connect", () => {
+    on("connect", () => {
       setConnected(true);
     });
 
-    s.on("disconnect", () => {
+    on("disconnect", () => {
       setConnected(false);
-      addToast("Se perdió la conexión. ReConectando…", "warn");
+      if (!s.sessionRevoked) addToast("Se perdió la conexión. ReConectando…", "warn");
     });
 
-    s.on("reconnect", () => {
+    // socket.io-client v4 emits reconnection events on the Manager (socket.io), not on the socket.
+    const onReconnect = () => {
       addToast("Conexión restablecida", "success");
-    });
+    };
+    s.io?.on?.("reconnect", onReconnect);
 
-    s.on("conversation:created", ({ conversation: conv, messages: msgs }) => {
+    on("conversation:created", ({ conversation: conv, messages: msgs }) => {
       setConversation(conv);
       setMessages(msgs || []);
       if (conv.status === "ACTIVE") {
@@ -85,14 +87,14 @@ export default function PortalSupport() {
       }
     });
 
-    s.on("conversation:assigned", ({ conversation: conv }) => {
+    on("conversation:assigned", ({ conversation: conv }) => {
       setConversation(conv);
       setChatState("active");
       setAgentOnline(true);
       addToast("Un agente se ha conectado", "success");
     });
 
-    s.on("conversation:closed", ({ conversation: conv, closedBy }) => {
+    on("conversation:closed", ({ conversation: conv, closedBy }) => {
       if (conv) setConversation(conv);
       setChatState("closed");
       if (closedBy !== "el cliente") {
@@ -100,7 +102,7 @@ export default function PortalSupport() {
       }
     });
 
-    s.on("message:new", (msg) => {
+    on("message:new", (msg) => {
       setMessages((prev) => {
         if (prev.some((m) => m.id === msg.id)) return prev;
         return [...prev, msg];
@@ -110,37 +112,27 @@ export default function PortalSupport() {
       // Play notification sound for agent messages
       if (msg.sender_type === "AGENT") {
         try {
-          const ctx = new (window.AudioContext || window.webkitAudioContext)();
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.frequency.value = 880;
-          osc.type = "sine";
-          gain.gain.value = 0.08;
-          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-          osc.start(ctx.currentTime);
-          osc.stop(ctx.currentTime + 0.3);
+          playNotificationTone({ frequency: 880, duration: 0.3 });
         } catch (audioError) {
           logger.warn("Unable to play support notification sound", audioError);
         }
       }
     });
 
-    s.on("typing:start", () => setRemoteTyping(true));
-    s.on("typing:stop", () => setRemoteTyping(false));
+    on("typing:start", () => setRemoteTyping(true));
+    on("typing:stop", () => setRemoteTyping(false));
 
-    s.on("conversation:rated", () => setRated(true));
+    on("conversation:rated", () => setRated(true));
 
     // ── Presence events ──
-    s.on("user:disconnected", ({ isAgent: agentDisc }) => {
+    on("user:disconnected", ({ isAgent: agentDisc }) => {
       if (agentDisc) {
         setAgentOnline(false);
         addToast("El agente se ha desconectado temporalmente", "warn");
       }
     });
 
-    s.on("user:reconnected", ({ isAgent: agentRecon }) => {
+    on("user:reconnected", ({ isAgent: agentRecon }) => {
       if (agentRecon) {
         setAgentOnline(true);
         addToast("El agente se ha reconectado", "success");
@@ -148,11 +140,11 @@ export default function PortalSupport() {
     });
 
     // ── Seen receipt ──
-    s.on("messages:seen", ({ seenBy }) => {
+    on("messages:seen", ({ seenBy }) => {
       if (seenBy === "AGENT") setSeen(true);
     });
 
-    s.on("error", ({ message }) => {
+    on("error", ({ message }) => {
       logger.error("Socket error", message);
       setChatState((prev) => ["connecting", "waiting"].includes(prev) ? "idle" : prev);
     });
@@ -160,19 +152,12 @@ export default function PortalSupport() {
     socketRef.current = s;
 
     return () => {
-      s.off("connect");
-      s.off("disconnect");
-      s.off("reconnect");
-      s.off("conversation:created");
-      s.off("conversation:assigned");
-      s.off("conversation:closed");
-      s.off("message:new");
-      s.off("agent:typing");
-      s.off("agent:status");
-      s.off("message:status");
-      s.off("error");
+      subscriptions.cleanup();
+      s.io?.off?.("reconnect", onReconnect);
+      clearTimeout(typingTimeoutRef.current);
+      socketRef.current = null;
     };
-  }, [addToast]);
+  }, [addToast, session]);
 
   // ── Auto scroll ──
   useEffect(() => {

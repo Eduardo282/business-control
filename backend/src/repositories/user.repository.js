@@ -7,6 +7,7 @@
  * solo se modifica este archivo sin tocar la lógica de negocio.
  */
 import { pool } from "../config/db.js";
+import { runSessionChange } from "../security/sessionStore.js";
 
 /**
  * Busca un usuario activo por email (para login).
@@ -103,12 +104,12 @@ export async function updateUserCredentials({
   telefono,
   password_hash,
 }) {
-  await pool.query(
+  await runSessionChange({ kind: "admin", subjectId: user_id }, (connection) => connection.query(
     `UPDATE users
      SET full_name = ?, email = ?, telefono = ?, password_hash = ?, updated_at = NOW()
      WHERE id = ?`,
     [full_name, email, telefono, password_hash, user_id],
-  );
+  ));
 }
 
 /**

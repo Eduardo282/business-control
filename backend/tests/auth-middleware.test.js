@@ -5,12 +5,12 @@ import { createAuthMiddleware } from "../src/middlewares/auth.middleware.js";
 
 async function runMiddleware({ decodedUser, contact }) {
   const middleware = createAuthMiddleware({
-    verifyTokenFn: () => decodedUser,
-    findContactByIdFn: async () => contact,
+    sessionService: { authenticate: async () => contact?.has_portal_access && contact?.is_active ? { user: decodedUser } : null },
   });
   const req = {
     headers: {
-      authorization: "Bearer valid-token",
+      cookie: "bc_portal_session=opaque",
+      "x-session-kind": "portal",
     },
   };
   let nextCalled = false;
@@ -64,23 +64,19 @@ test("invalidates a portal session when the contact is inactive", async () => {
   assert.equal(req.user, null);
 });
 
-test("does not query contacts for backoffice sessions", async () => {
-  let contactLookupCalled = false;
+test("resolves the admin cookie through the shared session authority", async () => {
+  let lookup;
   const middleware = createAuthMiddleware({
-    verifyTokenFn: () => ({ role: "ADMIN", userId: 1 }),
-    findContactByIdFn: async () => {
-      contactLookupCalled = true;
-      return null;
-    },
+    sessionService: { authenticate: async (cookie, kind) => { lookup = { cookie, kind }; return { user: { role: "ADMIN", userId: 1 } }; } },
   });
   const req = {
     headers: {
-      authorization: "Bearer valid-token",
+      cookie: "bc_admin_session=opaque",
     },
   };
 
   await middleware(req, {}, () => {});
 
-  assert.equal(contactLookupCalled, false);
+  assert.deepEqual(lookup, { cookie: "bc_admin_session=opaque", kind: "admin" });
   assert.deepEqual(req.user, { role: "ADMIN", userId: 1 });
 });

@@ -115,7 +115,7 @@ export async function addClientColumnsForImport(
 // ACCIONES EXPORTADAS
 // =============================================================================
 
-export async function listClientsDynamicAction() {
+export async function listClientsDynamicAction(pagination = {}) {
   const columnsMeta = await getClientsTableColumns();
   const visibleColumns = columnsMeta.filter(
     (column) => !HIDDEN_COLUMNS.has(column.name),
@@ -131,7 +131,7 @@ export async function listClientsDynamicAction() {
     : "";
 
   const visibleColumnNames = visibleColumns.map((column) => column.name);
-  const rows = await listClientsDynamic(visibleColumnNames, orderBy);
+  const rows = await listClientsDynamic(visibleColumnNames, orderBy, pagination);
 
   const columnMetaByName = await getStoredColumnMeta(visibleColumnNames);
 

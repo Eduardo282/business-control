@@ -3,12 +3,13 @@ import { Link, useLocation, useParams } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, Mail, Printer } from "@icons";
 import Button from "../../components/ui/Button";
 import {
-  getSaleApi,
   sendSaleEmailApi,
   toggleSalePortalApi,
 } from "../../actionsAPI/sales.api";
-import { getPortalSaleApi } from "../../actionsAPI/portal.api";
+import { useCachedSale } from "../../hooks/useCachedSale";
+import { isCurrentSession } from "../../services/session";
 import { notificationService } from "../../services/notificationService";
+import { emailNotice, isEmailDeliveryPending, waitForEmailDelivery } from "../../actionsAPI/email.api";
 import SalePreview from "./sales/SalePreview";
 import { getSaleFolio, exportSalePdf, exportSaleWord } from "./sales/saleExport";
 
@@ -29,33 +30,13 @@ export default function SaleDetail() {
   const location = useLocation();
   const isPortal = location.pathname.startsWith("/portal");
   const previewRef = useRef(null);
-  const [sale, setSale] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const { sale, setSale, loading, error, refreshWarning, refetchSale, session } = useCachedSale(id, isPortal ? "portal" : "admin");
   const [sendingPortal, setSendingPortal] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
 
   useEffect(() => {
-    let canceled = false;
-    setLoading(true);
-    setError("");
-
-    const loader = isPortal ? getPortalSaleApi : getSaleApi;
-    loader(id)
-      .then((data) => {
-        if (!canceled) setSale(data);
-      })
-      .catch((err) => {
-        if (!canceled) setError(err.message || "No se pudo cargar la venta.");
-      })
-      .finally(() => {
-        if (!canceled) setLoading(false);
-      });
-
-    return () => {
-      canceled = true;
-    };
-  }, [id, isPortal]);
+    setSendingPortal(false); setSendingEmail(false);
+  }, [id, session.sessionId]);
 
   if (loading) {
     return (
@@ -96,6 +77,7 @@ export default function SaleDetail() {
     setSendingPortal(true);
     try {
       await toggleSalePortalApi(sale.id, true, sale.contact?.id);
+      if (!isCurrentSession(session)) return;
       setSale((current) => ({
         ...current,
         is_sent_to_client_portal: true,
@@ -104,14 +86,15 @@ export default function SaleDetail() {
       }));
       notificationService.toast({ title: "Venta enviada al portal.", icon: "success" });
     } catch (err) {
+      if (!isCurrentSession(session)) return;
       notificationService.error("Error", err.message || "No se pudo enviar la venta al portal.");
     } finally {
-      setSendingPortal(false);
+      if (isCurrentSession(session)) setSendingPortal(false);
     }
   };
 
   const handleSendToContact = async () => {
-    if (!contactEmail || isSentToContact) return;
+    if (!contactEmail || sendingEmail) return;
     setSendingEmail(true);
     try {
       const result = await sendSaleEmailApi({
@@ -119,16 +102,44 @@ export default function SaleDetail() {
         contact_email: contactEmail,
         message: buildSaleEmailMessage(sale),
       });
-      setSale((current) => ({
-        ...current,
-        email_sent_at: result?.email_sent_at || new Date().toISOString(),
-        status: "ENVIADA",
-      }));
-      notificationService.toast({ title: `Venta enviada a ${contactEmail}`, icon: "success" });
+      if (!isCurrentSession(session)) return;
+      const notice = emailNotice(result);
+      if (notice.type === "error") throw new Error(result?.message || notice.title);
+
+      if (notice.type === "success" && result.email_sent_at) {
+        // Preserve the verified receipt even if refreshing commercial data fails.
+        setSale((current) => ({ ...current, email_sent_at: result.email_sent_at }));
+        try { await refetchSale(); }
+        catch {
+          if (!isCurrentSession(session)) return;
+          notificationService.warning("Correo aceptado", "El correo fue aceptado, pero no se pudo actualizar el detalle de la venta.");
+          return;
+        }
+        notificationService.success("Venta enviada", result?.message || `Venta enviada correctamente a ${contactEmail}.`);
+      } else {
+        notificationService.warning(notice.title, result?.message || "Consulta el estado antes de reenviar.");
+        if (result?.job_id && isEmailDeliveryPending(result)) {
+          waitForEmailDelivery(result).then(async (settled) => {
+            if (!isCurrentSession(session)) return;
+            if (settled?.delivery_status === "accepted" && settled.email_sent_at) {
+              setSale((current) => ({ ...current, email_sent_at: settled.email_sent_at }));
+              try {
+                await refetchSale();
+              } catch {
+                // Best-effort refresh: local email_sent_at state is already updated.
+              }
+              notificationService.success("Venta enviada", settled.message || `Venta enviada correctamente a ${contactEmail}.`);
+            } else if (settled?.delivery_status === "failed") {
+              notificationService.error("Error", settled.message || "No se pudo enviar la venta al contacto.");
+            }
+          }).catch(() => {});
+        }
+      }
     } catch (err) {
+      if (!isCurrentSession(session)) return;
       notificationService.error("Error", err.message || "No se pudo enviar la venta al contacto.");
     } finally {
-      setSendingEmail(false);
+      if (isCurrentSession(session)) setSendingEmail(false);
     }
   };
 
@@ -173,11 +184,11 @@ export default function SaleDetail() {
             <Button
               variant="ghost"
               onClick={handleSendToContact}
-              disabled={isSentToContact || sendingEmail || !contactEmail}
+              disabled={sendingEmail || !contactEmail}
               className="flex-1 sm:flex-none !px-3 !py-1.5 !rounded-md !text-[13px] !font-semibold !border !flex !items-center !gap-2 !justify-center"
             >
               {isSentToContact ? <CheckCircle2 size={16} /> : <Mail size={16} />}
-              {isSentToContact ? "Enviado" : sendingEmail ? "Enviando..." : "Enviar al contacto"}
+              {sendingEmail ? "Enviando..." : isSentToContact ? "Reenviar al contacto" : "Enviar al contacto"}
             </Button>
           )}
           <Button
@@ -196,6 +207,12 @@ export default function SaleDetail() {
           </Button>
         </div>
       </div>
+
+      {refreshWarning && (
+        <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 print:hidden">
+          No se pudo actualizar la venta: {refreshWarning}
+        </div>
+      )}
 
       <SalePreview
         sale={sale}

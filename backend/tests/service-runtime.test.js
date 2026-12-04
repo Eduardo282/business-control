@@ -11,7 +11,7 @@ import { listAllServicesAction, updateContactProductDatesAction } from "../src/m
 import { createContactProductAction, listContactProductsAction } from "../src/modules/contacts/contactActions.js";
 import { registerQuoteAction } from "../src/modules/quotes/quoteActions.js";
 import { getAssignedServices, getStandaloneServices, getLegacyAssignedServices } from "../src/repositories/service.repository.js";
-import { insertProductFulfillmentRecord, resolveProductFulfillmentTarget } from "../src/services/productFulfillmentRegistry.service.js";
+import { cancelProductFulfillmentByFolio, insertProductFulfillmentRecord, resolveProductFulfillmentTarget } from "../src/services/productFulfillmentRegistry.service.js";
 
 beforeEach((t) => {
   t.mock.method(pool, "query", async () => { throw new Error("Unexpected database query"); });
@@ -231,4 +231,21 @@ test("quote registration creates service assignments per quantity without changi
   }
   assert.equal(connection.commit.mock.callCount(), 1);
   assert.equal(connection.rollback.mock.callCount(), 0);
+});
+
+test("cancelProductFulfillmentByFolio updates services and contact_products to CANCELLED", async (t) => {
+  const executed = [];
+  const connection = {
+    query: t.mock.fn(async (sql, params) => {
+      executed.push({ sql, params });
+      return [{ affectedRows: 2 }];
+    }),
+  };
+  const count = await cancelProductFulfillmentByFolio(connection, { folio: "COT-100", contact_id: 5 });
+  assert.equal(count, 2);
+  assert.equal(executed.length, 2);
+  assert.match(executed[0].sql, /UPDATE services\s+SET status = 'CANCELLED'/);
+  assert.match(executed[1].sql, /UPDATE contact_products cp\s+JOIN services s/);
+  assert.equal(executed[0].params.folio, "COT-100");
+  assert.equal(executed[0].params.contact_id, 5);
 });

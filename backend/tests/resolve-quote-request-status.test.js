@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { pool } from "../src/config/db.js";
 import {
   acceptResolvedQuoteRequest,
   createQuote,
@@ -11,6 +12,8 @@ import {
 } from "../src/repositories/quote.repository.js";
 import {
   assertGenericQuoteStatusUpdateAllowed,
+  registerQuoteAction,
+  updateQuoteStatusAction,
   VALID_ADMIN_QUOTE_STATUSES,
 } from "../src/modules/quotes/quoteActions.js";
 
@@ -36,6 +39,8 @@ test("createQuote persists contact origin and defaults admin quotes to false", a
   const queryRunner = {
     async query(sql, params) {
       calls.push({ sql, params });
+      if (/SELECT business_name/.test(sql)) return [[{ business_name: "Test Client" }]];
+      if (/SELECT full_name/.test(sql)) return [[{ full_name: "Test Contact" }]];
       return [{ insertId: calls.length }];
     },
   };
@@ -63,9 +68,15 @@ test("createQuote persists contact origin and defaults admin quotes to false", a
     queryRunner,
   );
 
-  assert.match(calls[0].sql, /is_contact_requested/);
-  assert.equal(calls[0].params[7], 1);
-  assert.equal(calls[1].params[7], 0);
+  const inserts = calls.filter(({ sql }) => /INSERT INTO quotes/.test(sql));
+  assert.equal(inserts.length, 2);
+  for (const [index, { sql, params }] of inserts.entries()) {
+    const columns = sql.match(/INSERT INTO quotes\s*\(([^)]+)\)/)[1].split(",").map((column) => column.trim());
+    assert.ok(columns.includes("is_contact_requested"));
+    assert.equal(params[columns.indexOf("is_contact_requested")], index === 0 ? 1 : 0);
+    assert.equal(params[columns.indexOf("client_name")], "Test Client");
+    assert.equal(params[columns.indexOf("contact_name")], "Test Contact");
+  }
 });
 
 test("findContactRequestedQuoteForUpdate locks only genuine portal requests", async () => {
@@ -178,3 +189,72 @@ test("generic admin status updates reject immutable contact-request quotes", () 
     }),
   );
 });
+
+test("registerQuoteAction reuses connection for findQuoteById after commit", async (t) => {
+  const quote = { id: 10, is_registered: 0, contact_id: null };
+  let poolQueries = 0;
+  t.mock.method(pool, "query", async (sql) => {
+    poolQueries++;
+    if (/FROM quotes WHERE id = \?/.test(sql)) {
+      return [[quote]];
+    }
+    throw new Error(`Unexpected pool query: ${sql}`);
+  });
+
+  const connectionQueries = [];
+  const connection = {
+    query: t.mock.fn(async (sql, params) => {
+      connectionQueries.push({ sql, params });
+      if (/UPDATE quotes\s+SET\s+is_registered = 1/.test(sql)) return [{ affectedRows: 1 }];
+      if (/FROM quotes WHERE id = \?/.test(sql)) return [[{ ...quote, is_registered: 1 }]];
+      throw new Error(`Unexpected connection query: ${sql}`);
+    }),
+    beginTransaction: t.mock.fn(async () => {}),
+    commit: t.mock.fn(async () => {}),
+    rollback: t.mock.fn(async () => {}),
+    release: t.mock.fn(() => {}),
+  };
+  t.mock.method(pool, "getConnection", async () => connection);
+
+  const result = await registerQuoteAction(10);
+  assert.equal(result.is_registered, 1);
+  assert.equal(poolQueries, 1);
+  assert.equal(connection.commit.mock.callCount(), 1);
+  assert.equal(connection.release.mock.callCount(), 1);
+  const findQuoteCalls = connectionQueries.filter((c) => /FROM quotes WHERE id = \?/.test(c.sql));
+  assert.equal(findQuoteCalls.length, 2);
+});
+
+test("updateQuoteStatusAction reuses connection for findQuoteById after commit without querying pool", async (t) => {
+  const quote = { id: 15, is_contact_requested: 0, status: "PENDIENTE" };
+  t.mock.method(pool, "query", async (sql) => {
+    throw new Error(`Pool should not be queried while connection is held: ${sql}`);
+  });
+
+  const connectionQueries = [];
+  const connection = {
+    query: t.mock.fn(async (sql, params) => {
+      connectionQueries.push({ sql, params });
+      if (/FROM quotes WHERE id = \?/.test(sql)) {
+        return [[{ ...quote, status: "ENVIADA" }]];
+      }
+      if (/UPDATE quotes SET status = \?/.test(sql)) {
+        return [{ affectedRows: 1 }];
+      }
+      throw new Error(`Unexpected connection query: ${sql}`);
+    }),
+    beginTransaction: t.mock.fn(async () => {}),
+    commit: t.mock.fn(async () => {}),
+    rollback: t.mock.fn(async () => {}),
+    release: t.mock.fn(() => {}),
+  };
+  t.mock.method(pool, "getConnection", async () => connection);
+
+  const result = await updateQuoteStatusAction(15, "ENVIADA");
+  assert.equal(result.status, "ENVIADA");
+  assert.equal(connection.commit.mock.callCount(), 1);
+  assert.equal(connection.release.mock.callCount(), 1);
+  const findQuoteCalls = connectionQueries.filter((c) => /FROM quotes WHERE id = \?/.test(c.sql));
+  assert.equal(findQuoteCalls.length, 2);
+});
+

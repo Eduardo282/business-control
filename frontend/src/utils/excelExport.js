@@ -71,7 +71,7 @@ function normalizeCellValue(value, header) {
 
 function sanitizeSheetName(sheetName) {
   const sanitized = String(sheetName || "Datos")
-    .replace(/[\\/?*\[\]:]/g, " ")
+    .replace(/[\\/?*[\]:]/g, " ")
     .trim();
 
   return (sanitized || "Datos").slice(0, 31);
@@ -296,11 +296,12 @@ async function writeExcelFile(options) {
   const ExcelJS = await loadExcelJs();
   const workbook = buildExcelWorkbook(ExcelJS, options);
   const buffer = await workbook.xlsx.writeBuffer();
+  await options.beforeSave?.();
   downloadExcelBuffer(buffer, options.fileName);
 }
 
-export async function exportRowsToExcel({ rows, sheetName, fileName }) {
-  await writeExcelFile({ rows, sheetName, fileName });
+export async function exportRowsToExcel({ rows, sheetName, fileName, beforeSave }) {
+  await writeExcelFile({ rows, sheetName, fileName, beforeSave });
 }
 
 export async function exportTemplateToExcel({

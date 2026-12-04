@@ -1,12 +1,18 @@
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
-import { authMiddleware } from "../middlewares/auth.middleware.js";
+import { createAuthMiddleware } from "../middlewares/auth.middleware.js";
+import { sessions } from "../security/sessions.js";
+import { allowedOrigins, createCsrfMiddleware, installSessionRoutes } from "../security/sessionHttp.js";
 import clientsRoutes from "../routes/clients.routes.js";
 import contactsRoutes from "../routes/contacts.routes.js";
+import { parseTrustedProxyCidrs } from "../security/clientAddress.js";
 
-export function createApp({ corsOrigin }) {
+export function createApp({ corsOrigin, trustedProxyCidrs = process.env.TRUSTED_PROXY_CIDRS || "", sessionService = sessions }) {
   const app = express();
+  const origins = allowedOrigins(corsOrigin);
+  const proxies = parseTrustedProxyCidrs(trustedProxyCidrs);
+  app.set("trust proxy", proxies.length ? proxies : false);
 
   // Strict-Transport-Security (HSTS) para forzar HTTPS puro en navegadores
   app.use(
@@ -32,7 +38,7 @@ export function createApp({ corsOrigin }) {
       const secureOptions = {
         ...options,
         httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
+        secure: process.env.NODE_ENV === "production" || process.env.SESSION_COOKIE_SECURE === "true",
         sameSite: "strict",
       };
       return originalCookie.call(res, name, value, secureOptions);
@@ -51,9 +57,11 @@ export function createApp({ corsOrigin }) {
     })
   );
 
-  app.use(cors({ origin: corsOrigin, credentials: true }));
+  app.use(cors({ origin: (origin, done) => done(null, !origin || origins.has(origin)), credentials: true }));
   app.use(express.json({ limit: "50mb" }));
-  app.use(authMiddleware);
+  app.use(createAuthMiddleware({ sessionService }));
+  app.use(createCsrfMiddleware({ service: sessionService, origins }));
+  installSessionRoutes(app, sessionService);
   app.use("/api/clients", clientsRoutes);
   app.use("/api/contacts", contactsRoutes);
   app.get("/health", (_req, res) => res.json({ ok: true }));

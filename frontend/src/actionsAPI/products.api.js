@@ -1,16 +1,45 @@
 import { gql } from "../utils/graphqlClient";
+import { withSalesInvalidation } from "../services/salesCacheMutation";
 
-export async function listProductsApi(client_id = null) {
-  const query = `
-    query GetProducts($clientId: ID) {
-      products(client_id: $clientId) {
-        id folio name category description
-        current_price users_count client_id
-        product_type
+export async function listProductsApi(paramsOrClientId = null) {
+  let clientId = null;
+  let limit;
+  let offset;
+
+  if (typeof paramsOrClientId === "object" && paramsOrClientId !== null) {
+    clientId = paramsOrClientId.client_id || paramsOrClientId.clientId || null;
+    limit = paramsOrClientId.limit;
+    offset = paramsOrClientId.offset;
+  } else {
+    clientId = paramsOrClientId;
+  }
+
+  const hasPagination = limit !== undefined || offset !== undefined;
+  const query = hasPagination
+    ? `
+      query GetProducts($clientId: ID, $limit: Int, $offset: Int) {
+        products(client_id: $clientId, limit: $limit, offset: $offset) {
+          id folio name category description
+          current_price users_count client_id
+          product_type
+        }
       }
-    }
-  `;
-  const variables = client_id ? { clientId: client_id } : {};
+    `
+    : `
+      query GetProducts($clientId: ID) {
+        products(client_id: $clientId) {
+          id folio name category description
+          current_price users_count client_id
+          product_type
+        }
+      }
+    `;
+  const variables = {};
+  if (clientId) variables.clientId = clientId;
+  if (hasPagination) {
+    if (limit !== undefined && limit !== null) variables.limit = limit;
+    if (offset !== undefined && offset !== null) variables.offset = offset;
+  }
   const data = await gql(query, variables);
   return data.products;
 }
@@ -59,8 +88,8 @@ export async function updateProductApi(id, input) {
       }
     }
   `;
-  const data = await gql(query, { id, input });
-  return data.updateProduct;
+  return withSalesInvalidation(async () => (await gql(query, { id, input })).updateProduct,
+    { input, fields: ["name", "folio", "category", "description", "users_count"], summaryFields: ["name"] });
 }
 
 export async function updateProductPriceApi(id, price) {
@@ -94,8 +123,7 @@ export async function searchProductsApi(q, client_id = null) {
 
 export async function deleteProductApi(id) {
   const query = `mutation DeleteProduct($id: ID!) { deleteProduct(id: $id) }`;
-  const data = await gql(query, { id });
-  return data.deleteProduct;
+  return withSalesInvalidation(async () => (await gql(query, { id })).deleteProduct);
 }
 
 export async function clearProductPriceHistoryApi(product_id) {
@@ -146,6 +174,5 @@ export async function deleteCategoryApi(id) {
       deleteCategory(id: $id)
     }
   `;
-  const data = await gql(query, { id });
-  return data.deleteCategory;
+  return withSalesInvalidation(async () => (await gql(query, { id })).deleteCategory, { detailOnly: true });
 }

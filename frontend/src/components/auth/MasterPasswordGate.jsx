@@ -1,16 +1,10 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
-import { verifyMasterPasswordApi } from "../../actionsAPI/auth.api";
+import { clearMasterGrant, createMasterGrantApi, getMasterGrant, subscribeMasterGrant } from "../../actionsAPI/auth.api";
 import { notificationService } from "../../services/notificationService";
 
 const Login = lazy(() => import("../../pages/auth/Login"));
 const PortalLogin = lazy(() => import("../../pages/portal/PortalLogin"));
-
-// ── Variable en memoria del módulo ────────────────────────────────────────
-// A diferencia de sessionStorage, esta variable se resetea en cualquier
-// recarga de página (incluida la navegación por barra de URL), pero persiste
-// durante la navegación SPA normal dentro de la misma carga de página.
-let _masterGranted = false;
 
 // Sanitizar la ruta local para prevenir vulnerabilidades de Open Redirect
 function safelyGetLastRoute() {
@@ -39,11 +33,11 @@ function BackgroundPage() {
 }
 
 export function resetMasterGranted() {
-  _masterGranted = false;
+  clearMasterGrant();
 }
 
 export default function MasterPasswordGate({ children }) {
-  const [granted, setGranted] = useState(() => _masterGranted);
+  const granted = Boolean(useSyncExternalStore(subscribeMasterGrant, getMasterGrant));
   const navigate = useNavigate();
 
   // ── Pedir contraseña si no se ha concedido acceso ─────────────────────
@@ -98,10 +92,9 @@ export default function MasterPasswordGate({ children }) {
       }
 
       try {
-        const isCorrect = await verifyMasterPasswordApi(value);
+        const isCorrect = await createMasterGrantApi(value);
+        if (!isMounted) return;
         if (isCorrect) {
-          _masterGranted = true;
-          setGranted(true);
           await notificationService.success(
             "Accesso garantizado",
             "Bienvenido, Tecno360.",
@@ -118,6 +111,7 @@ export default function MasterPasswordGate({ children }) {
           }
         }
       } catch (error) {
+        if (!isMounted) return;
         await notificationService.error(
           "Connection error",
           error.message || "The password could not be verified.",

@@ -562,10 +562,18 @@ export async function acceptResolvedQuoteRequest(quoteId, queryRunner = pool) {
  * @returns {Promise<object[]>}
  */
 export async function listAllNonRequestedQuotes(pagination = {}, queryRunner = pool) {
-  const { limit, offset } = normalizePagination(pagination);
-  const [rows] = await queryRunner.query(
-    `SELECT ${QUOTE_COLUMNS} FROM quotes WHERE status != 'SOLICITADA' AND is_deleted_admin = 0 ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-    [limit, offset],
+  const runner = typeof pagination?.query === "function" ? pagination : queryRunner;
+  const paging = typeof pagination?.query === "function" ? {} : pagination;
+  const page = normalizePagination(paging);
+  if (page) {
+    const [rows] = await runner.query(
+      `SELECT ${QUOTE_COLUMNS} FROM quotes WHERE status != 'SOLICITADA' AND is_deleted_admin = 0 ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+      [page.limit, page.offset],
+    );
+    return rows;
+  }
+  const [rows] = await runner.query(
+    `SELECT ${QUOTE_COLUMNS} FROM quotes WHERE status != 'SOLICITADA' AND is_deleted_admin = 0 ORDER BY created_at DESC`,
   );
   return rows;
 }

@@ -1,51 +1,110 @@
 import { gql } from "../utils/graphqlClient";
+import { withEmailIntent } from "./email.api";
+import { adminAxiosClient } from "./adminAxiosClient";
+import { withSalesInvalidation } from "../services/salesCacheMutation";
 
-export const listQuotesApi = async () => {
-  const query = `
-    query {
-      quotes {
-        id
-        folio
-        created_at
-        total
-        status
-        is_registered
-        registered_at
-        email_sent_at
-        is_sent_to_client_portal
-        client {
+export const listQuotesApi = async (pagination = {}) => {
+  const hasPagination = pagination.limit !== undefined || pagination.offset !== undefined;
+  const query = hasPagination
+    ? `
+      query ListQuotes($limit: Int, $offset: Int) {
+        quotes(limit: $limit, offset: $offset) {
           id
-          business_name
-        }
-        user {
-          full_name
-        }
-        contact {
-          id
-          full_name
-          email
-        }
-        items {
-          id
-          quantity
-          discount
+          folio
+          created_at
           total
-          product {
+          status
+          is_registered
+          registered_at
+          email_sent_at
+          is_sent_to_client_portal
+          client {
             id
-            folio
-            name
-            category
-            product_type
+            business_name
+          }
+          user {
+            full_name
+          }
+          contact {
+            id
+            full_name
+            email
+          }
+          items {
+            id
+            quantity
+            discount
+            total
+            product {
+              id
+              folio
+              name
+              category
+              product_type
+            }
           }
         }
       }
-    }
-  `;
-  const data = await gql(query);
+    `
+    : `
+      query {
+        quotes {
+          id
+          folio
+          created_at
+          total
+          status
+          is_registered
+          registered_at
+          email_sent_at
+          is_sent_to_client_portal
+          client {
+            id
+            business_name
+          }
+          user {
+            full_name
+          }
+          contact {
+            id
+            full_name
+            email
+          }
+          items {
+            id
+            quantity
+            discount
+            total
+            product {
+              id
+              folio
+              name
+              category
+              product_type
+            }
+          }
+        }
+      }
+    `;
+  const variables = {};
+  if (hasPagination) {
+    if (pagination.limit !== undefined && pagination.limit !== null) variables.limit = pagination.limit;
+    if (pagination.offset !== undefined && pagination.offset !== null) variables.offset = pagination.offset;
+  }
+  const data = await gql(query, variables);
   return data.quotes;
 };
 
-export const getQuoteApi = async (id) => {
+// Portal viewers must never receive other contacts of the same company.
+const QUOTE_CLIENT_CONTACTS_FIELDS = `
+          contacts {
+            id
+            full_name
+            email
+            has_portal_access
+          }`;
+
+export const getQuoteApi = async (id, { portal = false } = {}) => {
   const query = `
     query GetQuote($id: ID!) {
       quote(id: $id) {
@@ -63,13 +122,7 @@ export const getQuoteApi = async (id) => {
           id
           business_name
           rfc
-          address
-          contacts {
-            id
-            full_name
-            email
-            has_portal_access
-          }
+          address${portal ? "" : QUOTE_CLIENT_CONTACTS_FIELDS}
         }
         contact {
           id
@@ -139,8 +192,8 @@ export const resolveQuoteRequestApi = async (requestId, input) => {
       }
     }
   `;
-  const data = await gql(query, { requestId, input });
-  return data.resolveQuoteRequest;
+  return withSalesInvalidation(async () => (await gql(query, { requestId, input })).resolveQuoteRequest,
+    { input, fields: ["folio"] });
 };
 export const deleteQuoteApi = async (id) => {
   const query = `
@@ -148,8 +201,7 @@ export const deleteQuoteApi = async (id) => {
       deleteQuote(id: $id)
     }
   `;
-  const data = await gql(query, { id });
-  return data.deleteQuote;
+  return withSalesInvalidation(async () => (await gql(query, { id })).deleteQuote);
 };
 
 export const rejectQuoteApi = async (id) => {
@@ -224,7 +276,7 @@ export const getUnreadQuoteRequestsApi = async () => {
       }
     }
   `;
-  const data = await gql(query);
+  const data = await gql(query, {}, adminAxiosClient);
   return data.unreadQuoteRequests;
 };
 
@@ -262,18 +314,31 @@ export const sendQuoteEmailApi = async ({
   quote_id,
   contact_email,
   message,
+  request_id,
 }) => {
   const query = `
-    mutation SendEmail($quote_id: ID!, $contact_email: String!, $message: String!) {
-      sendQuoteEmail(quote_id: $quote_id, contact_email: $contact_email, message: $message) {
+    mutation SendEmail($quote_id: ID!, $contact_email: String!, $message: String!, $request_id: String) {
+      sendQuoteEmail(quote_id: $quote_id, contact_email: $contact_email, message: $message, request_id: $request_id) {
         success
         message
         email_sent_at
+        job_id
+        delivery_status
       }
     }
   `;
-  const data = await gql(query, { quote_id, contact_email, message });
-  return data.sendQuoteEmail;
+  try {
+    return await withEmailIntent(JSON.stringify(["quote", quote_id, contact_email, message]), async (intentId) => {
+      const data = await gql(query, { quote_id, contact_email, message, request_id: intentId });
+      return data.sendQuoteEmail;
+    }, request_id);
+  } catch (cause) {
+    if (cause.code !== "NETWORK_ERROR") throw cause;
+    // A lost HTTP response does not prove that SMTP rejected the message.
+    const error = new Error("No se pudo confirmar el envío. Revisa el correo del destinatario antes de intentar de nuevo para evitar duplicados.", { cause });
+    error.code = "EMAIL_UNCONFIRMED";
+    throw error;
+  }
 };
 
 export const toggleQuotePortalApi = async (id, access, contact_id) => {

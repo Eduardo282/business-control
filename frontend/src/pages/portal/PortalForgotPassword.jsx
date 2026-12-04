@@ -56,7 +56,7 @@ export default function PortalForgotPassword() {
             <div className="space-y-6">
               <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 px-6 py-5 rounded-xl text-sm text-center">
                 <Send size={24} className="mx-auto mb-2 text-emerald-600 dark:text-emerald-400" />
-                <p className="font-bold mb-1">¡Correo enviado!</p>
+                <p className="font-bold mb-1">Solicitud recibida</p>
                 <p>
                   Si el correo <strong>{email}</strong> está registrado en el portal, recibirás un enlace para restablecer tu contraseña.
                 </p>

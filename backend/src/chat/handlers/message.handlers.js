@@ -1,15 +1,16 @@
 import * as chatService from "../chat.service.js";
 import { logger } from "../../utils/logger.js";
 
-export function registerMessageHandlers(io, socket, context) {
-  const { user, isAgent } = context;
+export function registerMessageHandlers(io, socket, context, service = chatService) {
+  const { user, isAgent, authorizeConversation } = context;
 
   // ── Send a message ──
-  socket.on("message:send", async ({ conversationId, body }) => {
+  socket.on("message:send", async (payload = {}) => {
     try {
-      if (!body || !body.trim()) return;
+      const { conversationId, body } = payload;
+      if (typeof body !== "string" || !body.trim()) return;
 
-      const conversation = await chatService.getConversation(conversationId);
+      const conversation = await authorizeConversation(conversationId);
       if (!conversation) {
         return socket.emit("error", { message: "Conversación no encontrada" });
       }
@@ -20,7 +21,7 @@ export function registerMessageHandlers(io, socket, context) {
       const senderType = isAgent ? "AGENT" : "CLIENT";
       const senderId = isAgent ? user.userId : (user.contactId || null);
 
-      const message = await chatService.addMessage(
+      const message = await service.addMessage(
         conversationId,
         senderType,
         senderId,
@@ -42,9 +43,11 @@ export function registerMessageHandlers(io, socket, context) {
   });
 
   // ── Request message history ──
-  socket.on("messages:history", async ({ conversationId, beforeId }) => {
+  socket.on("messages:history", async (payload = {}) => {
     try {
-      const messages = await chatService.getMessages(conversationId, 50, beforeId);
+      const { conversationId, beforeId } = payload;
+      await authorizeConversation(conversationId);
+      const messages = await service.getMessages(conversationId, 50, beforeId);
       socket.emit("messages:history", { conversationId, messages });
     } catch (err) {
       logger.error("messages:history error:", err);
@@ -53,11 +56,17 @@ export function registerMessageHandlers(io, socket, context) {
   });
 
   // ── Mark messages as seen ──
-  socket.on("messages:seen", ({ conversationId }) => {
-    socket.to(`conv:${conversationId}`).emit("messages:seen", {
-      conversationId,
-      seenBy: isAgent ? "AGENT" : "CLIENT",
-      timestamp: new Date().toISOString(),
-    });
+  socket.on("messages:seen", async (payload = {}) => {
+    try {
+      const { conversationId } = payload;
+      await authorizeConversation(conversationId);
+      socket.to(`conv:${conversationId}`).emit("messages:seen", {
+        conversationId,
+        seenBy: isAgent ? "AGENT" : "CLIENT",
+        timestamp: new Date().toISOString(),
+      });
+    } catch {
+      socket.emit("error", { message: "Conversacion no disponible" });
+    }
   });
 }

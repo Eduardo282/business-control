@@ -17,6 +17,7 @@ export default function ClientFilterPicker({
   filterPickerPage,
   setFilterPickerPage,
   onApplyFilter,
+  loading = false,
 }) {
   if (!isOpen || !fieldName) return null;
 
@@ -111,7 +112,7 @@ export default function ClientFilterPicker({
                 })
             ) : (
               <div className="px-3 py-4 text-sm text-zinc-500 dark:text-zinc-400 text-center">
-                No hay valores para mostrar.
+                {loading ? "Cargando valores..." : "No hay valores para mostrar."}
               </div>
             )}
           </div>

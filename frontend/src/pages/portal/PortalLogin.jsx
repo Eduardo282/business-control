@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { Lock, Mail, ArrowRight, ArrowLeft } from "@icons";
+import { Lock, Mail, ArrowRight} from "@icons";
 import {
   loginContactApi,
   getContactDataApi,
 } from "../../actionsAPI/portal.api";
 import AuthDecorativePanel from "../../components/ui/AuthDecorativePanel";
 import { notificationService } from "../../services/notificationService";
+import { getSessionSnapshot, hydrateSession, isCurrentSession } from "../../services/session";
+import { staleSessionError } from "../../services/authTransport";
 import logo from "../../assets/logo.png";
 
 export default function PortalLogin() {
@@ -21,13 +23,11 @@ export default function PortalLogin() {
     setLoading(true);
     setError("");
     try {
-      const { token, contact } = await loginContactApi(email, password);
-      sessionStorage.setItem("bc_portal_token", token);
+      const { contact } = await loginContactApi(email, password);
+      const snapshot = getSessionSnapshot("portal");
       const fullContactData = await getContactDataApi(contact.id);
-      sessionStorage.setItem(
-        "bc_portal_contact",
-        JSON.stringify(fullContactData),
-      );
+      if (!isCurrentSession(snapshot)) throw staleSessionError();
+      hydrateSession("portal", { ...snapshot, user: fullContactData }, snapshot);
 
       notificationService.toast({
         title: `Bienvenido al portal, ${fullContactData.full_name}`,
@@ -36,9 +36,6 @@ export default function PortalLogin() {
       navigate("/portal/dashboard");
     } catch (err) {
       setError(err.message);
-      localStorage.removeItem("bc_portal_token");
-      sessionStorage.removeItem("bc_portal_token");
-      sessionStorage.removeItem("bc_portal_contact");
     } finally {
       setLoading(false);
     }

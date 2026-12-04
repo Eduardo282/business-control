@@ -6,10 +6,10 @@
   "scripts": {
     "dev:frontend": "pnpm --dir frontend dev",
     "dev:backend": "pnpm --dir backend dev",
-    "test:unit": "node --test shared/tests/quotePricingRules.test.js shared/tests/quoteItems.test.js",
-    "test:integration": "pnpm --dir backend test",
+    "test:unit": "node --test shared/tests/quotePricingRules.test.js shared/tests/quoteItems.test.js && pnpm --dir backend test:unit",
+    "test:integration": "pnpm run test:integration:db",
     "test:e2e": "playwright test",
-    "test": "pnpm run test:unit && pnpm run test:frontend && pnpm run test:integration",
+    "test": "pnpm run test:unit && pnpm run test:frontend",
     "build:frontend": "pnpm --dir frontend build",
     "build": "pnpm run build:frontend",
     "lint": "eslint .",
@@ -19,7 +19,7 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:demo": "playwright test product-registration --project=chromium --headed --trace on",
-    "test:ci": "pnpm run test:unit && pnpm run test:frontend && pnpm run test:integration && pnpm run build:frontend",
+    "test:ci": "pnpm run test:unit && pnpm run test:frontend && pnpm run build:frontend",
     "test:integration:db": "pnpm --dir backend test:integration:db",
     "test:e2e:real": "node tests/e2e/run-real-e2e.mjs"
   },

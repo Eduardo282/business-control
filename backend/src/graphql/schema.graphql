@@ -8,7 +8,6 @@ type Role {
 type User {
   id: ID!
   full_name: String!
-
   email: String!
   telefono: String
   role: Role
@@ -16,7 +15,15 @@ type User {
 
 type AuthPayload {
   token: String!
+  csrf_token: String!
+  expires_at: String!
+  session_id: ID!
   user: User!
+}
+
+type MasterGrant {
+  token: String!
+  expiresAt: Float!
 }
 
 type Client {
@@ -34,6 +41,7 @@ type Client {
 }
 
 type Contact {
+  email_delivery: SendEmailResponse
   id: ID!
   client_id: ID!
   full_name: String!
@@ -59,6 +67,9 @@ type ContactProduct {
 
 type LoginContactPayload {
   token: String!
+  csrf_token: String!
+  expires_at: String!
+  session_id: ID!
   contact: Contact!
 }
 
@@ -107,6 +118,7 @@ input UpdateClientInput {
 }
 
 input UpdateContactInput {
+  request_id: String
   full_name: String
   email: String
   phone: String
@@ -116,6 +128,8 @@ input UpdateContactInput {
 }
 
 type SendEmailResponse {
+  job_id: ID
+  delivery_status: String
   success: Boolean!
   message: String
   email_sent_at: DateTime
@@ -142,6 +156,8 @@ type ProductCategory {
 }
 
 type Query {
+  emailDelivery(job_id: ID!): SendEmailResponse
+  portalAccessEmailDelivery(contact_id: ID!): SendEmailResponse
   me: User
   roles: [Role!]!
   productCategories: [ProductCategory!]!
@@ -163,6 +179,8 @@ type Query {
   quotes(limit: Int, offset: Int): [Quote!]!
   quote(id: ID!): Quote
   sales(limit: Int, offset: Int): [Sale!]!
+  salesPage(input: SalesPageInput!): SalesPage!
+  salesFacets: SalesFacets!
   sale(id: ID!): Sale
   quotesByClient(client_id: ID!): [Quote!]!
   pendingQuoteRequestsCount: Int!
@@ -181,6 +199,7 @@ input CreateContactProductInput {
 
 type Mutation {
   verifyMasterPassword(password: String!): Boolean!
+  createMasterGrant(password: String!): MasterGrant
   createContactProduct(input: CreateContactProductInput!): ContactProduct!
   deleteContactProduct(id: ID!): Boolean!
   deletePortalContactProduct(id: ID!): Boolean!
@@ -192,10 +211,15 @@ type Mutation {
     license_key: String
   ): ContactProduct!
 
-  sendQuoteEmail(quote_id: ID!, contact_email: String!, message: String!): SendEmailResponse!
+  sendQuoteEmail(
+    quote_id: ID!
+    contact_email: String!
+    message: String!
+    request_id: String
+  ): SendEmailResponse!
   toggleQuotePortal(id: ID!, access: Boolean!, contact_id: ID): Boolean!
   loginContact(email: String!, password: String!): LoginContactPayload!
-  registerUser(input: RegisterUserInput!): User!
+  registerUser(input: RegisterUserInput!, masterGrant: String): User!
   login(input: LoginInput!): AuthPayload!
 
   createClient(input: CreateClientInput!): Client!
@@ -221,6 +245,7 @@ type Mutation {
     sale_id: ID!
     contact_email: String!
     message: String!
+    request_id: String
   ): SendEmailResponse!
   toggleSalePortal(id: ID!, access: Boolean!, contact_id: ID): Boolean!
   deleteSale(id: ID!): Boolean!
@@ -235,8 +260,8 @@ type Mutation {
   assignCategoryType(name: String!, product_type: String!): ProductCategory!
   deleteCategory(id: ID!): Boolean!
 
-  createRole(name: String!): Role!
-  deleteRole(id: ID!): Boolean!
+  createRole(name: String!, masterGrant: String): Role!
+  deleteRole(id: ID!, masterGrant: String): Boolean!
 
   requestQuote(input: RequestQuoteInput!): Quote!
   deletePortalQuote(id: ID!): Boolean!
@@ -348,6 +373,49 @@ type QuoteItem {
   unit_price: Float!
   discount: Float
   total: Float!
+}
+
+input SalesFiltersInput {
+  client: String
+  status: String
+  folio: String
+}
+
+input SalesPageInput {
+  limit: Int
+  offset: Int
+  q: String
+  filters: SalesFiltersInput
+  timeZone: String!
+  exportSnapshot: Boolean
+  snapshotToken: String
+}
+
+type SalesPage {
+  rows: [SaleSummary!]!
+  totalCount: Int!
+  limit: Int!
+  offset: Int!
+  snapshotToken: String
+}
+
+type SaleSummary {
+  id: ID!
+  folio: String
+  created_at: DateTime!
+  total: Float!
+  status: String!
+  quote_id: ID
+  quote_folio: String
+  client_name: String
+  contact_name: String
+  products_summary: String!
+}
+
+type SalesFacets {
+  clients: [String!]!
+  statuses: [String!]!
+  folios: [String!]!
 }
 
 type Sale {

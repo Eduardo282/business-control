@@ -46,6 +46,8 @@ services:
       ALLOW_UNSECURE_HTTP: "true"
       JWT_SECRET: ${JWT_SECRET:-super-secret-change-me}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      SESSION_CSRF_SECRET: ${SESSION_CSRF_SECRET:-}
+      SESSION_TTL_MS: ${SESSION_TTL_MS:-604800000}
       RUN_MIGRATIONS: "true"
       MYSQL_HOST: db
       MYSQL_PORT: 3306
@@ -53,14 +55,23 @@ services:
       MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-nuevacontrasena}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-business_control}
       ZEROBOUNCE_API_KEY: ${ZEROBOUNCE_API_KEY:-}
+      MYSQL_CONNECTION_LIMIT: ${MYSQL_CONNECTION_LIMIT:-10}
+      MYSQL_QUEUE_LIMIT: ${MYSQL_QUEUE_LIMIT:-50}
+      MYSQL_ACQUIRE_TIMEOUT_MS: ${MYSQL_ACQUIRE_TIMEOUT_MS:-3000}
+      MYSQL_CONNECT_TIMEOUT_MS: ${MYSQL_CONNECT_TIMEOUT_MS:-10000}
+      MYSQL_METRICS_LOG_INTERVAL_MS: ${MYSQL_METRICS_LOG_INTERVAL_MS:-0}
       SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
       SMTP_PORT: ${SMTP_PORT:-465}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
+      EMAIL_OUTBOX_KEY: ${EMAIL_OUTBOX_KEY:-}
+      EMAIL_WORKER_ENABLED: ${EMAIL_WORKER_ENABLED:-false}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost}
+      PORTAL_URL: ${PORTAL_URL:-}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       MASTER_PASSWORD: ${MASTER_PASSWORD:-}
     ports:
-      - "${BACKEND_PORT:-4000}:4000"
+      - "127.0.0.1:${BACKEND_PORT:-4000}:4000"
     networks:
       - bc-network
 
@@ -70,7 +81,7 @@ services:
       context: .
       dockerfile: frontend/Dockerfile
       args:
-        VITE_API_URL: ${VITE_API_URL:-http://localhost:4000/graphql}
+        VITE_API_URL: ${VITE_API_URL:-/graphql}
     container_name: bc-frontend
     restart: unless-stopped
     depends_on:

@@ -92,9 +92,12 @@ export async function listProducts({ client_id, limit, offset } = {}) {
     params.client_id = client_id;
   }
 
-  query += " ORDER BY name ASC LIMIT :limit OFFSET :offset";
-  params.limit = page.limit;
-  params.offset = page.offset;
+  query += " ORDER BY name ASC";
+  if (page) {
+    query += " LIMIT :limit OFFSET :offset";
+    params.limit = page.limit;
+    params.offset = page.offset;
+  }
 
   const [rows] = await pool.query(query, params);
   return rows.map((r) => ({ ...r, price_history: [], update_history: [] }));
@@ -107,8 +110,9 @@ export async function listProducts({ client_id, limit, offset } = {}) {
  * @returns {Promise<object[]>}
  */
 export async function searchProducts(q, client_id) {
+  const searchTerm = typeof q === "string" ? q : (q == null ? "" : String(q));
   let query = `SELECT ${PRODUCT_COLUMNS} FROM products WHERE (folio LIKE :q OR name LIKE :q OR category LIKE :q)`;
-  const params = { q: `%${q}%` };
+  const params = { q: `%${searchTerm}%` };
 
   if (client_id) {
     query += " AND (client_id IS NULL OR client_id = :client_id)";

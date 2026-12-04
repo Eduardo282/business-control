@@ -1,10 +1,13 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import { pool } from "../src/config/db.js";
 import {
   deleteClientAction,
   searchClientsAction,
 } from "../src/modules/clients/clientActions.js";
 import { listContactsByClientAction } from "../src/modules/contacts/contactActions.js";
+
+after(() => pool.end());
 
 test("deleteClientAction accepts both primitive ID and object parameter", async () => {
   const resultPrimitive = await deleteClientAction("999999");
@@ -26,4 +29,3 @@ test("searchClientsAction accepts both primitive string and object parameter", a
   const byObject = await searchClientsAction({ q: "text" });
   assert.strictEqual(Array.isArray(byObject), true);
 });
-

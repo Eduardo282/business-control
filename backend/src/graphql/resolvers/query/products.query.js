@@ -28,8 +28,8 @@ export const product = async (_parent, { id }, ctx) => {
 export const searchProducts = async (_parent, { q, client_id }, ctx) => {
   if (!ctx.user) throw unauthenticated();
   if (ctx.user?.role === "CONTACT_PORTAL") {
-    return searchProductsAction(q, ctx.user.clientId);
+    return searchProductsAction({ q, client_id: ctx.user.clientId });
   }
   requireRoles(ctx.user, ["ADMIN", "VENTAS", "SOPORTE"]);
-  return searchProductsAction(q, client_id);
+  return searchProductsAction({ q, client_id });
 };

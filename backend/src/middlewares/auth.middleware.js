@@ -1,40 +1,18 @@
-import { findContactById } from "../repositories/contact.repository.js";
-import { verifyToken } from "../utils/jwt.js";
+import { sessions, sessionKind } from "../security/sessions.js";
 
 export function createAuthMiddleware({
-  verifyTokenFn = verifyToken,
-  findContactByIdFn = findContactById,
+  sessionService = sessions,
 } = {}) {
-  return async function authMiddleware(req, _res, next) {
-    const auth = req.headers.authorization || "";
-    const token = auth.startsWith("Bearer ") ? auth.slice(7) : null;
-
-    if (!token) {
-      req.user = null;
-      return next();
-    }
-
+  return async function authMiddleware(req, res, next) {
+    req.user = null;
+    req.session = null;
+    try { req.sessionKind = sessionKind(req); }
+    catch { return res.status(400).json({ error: "Invalid session kind" }); }
     try {
-      const user = verifyTokenFn(token);
-
-      if (user?.role === "CONTACT_PORTAL") {
-        const contact = await findContactByIdFn(user.contactId);
-        if (
-          !contact ||
-          !Boolean(contact.has_portal_access) ||
-          !Boolean(contact.is_active)
-        ) {
-          req.user = null;
-          return next();
-        }
-      }
-
-      req.user = user;
-    } catch {
-      req.user = null;
-    }
-
-    return next();
+      req.session = await sessionService.authenticate(req.headers.cookie || "", req.sessionKind);
+      req.user = req.session?.user || null;
+      return next();
+    } catch (error) { return next(error); }
   }
 }
 

@@ -153,7 +153,7 @@ describe("contact portal theme coverage", () => {
 
     expect(source).toContain("Cargando portal...");
     expect(source).toContain("min-h-screen flex items-center justify-center bg-zinc-50 dark:bg-zinc-950");
-    expect(source).toContain("dark:hover:border-zinc-500");
+    expect(source).toContain("dark:hover:border-white/10");
   });
 
   it("themes dashboard reels, status cards, paginator, and folio selection", () => {

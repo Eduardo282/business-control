@@ -7,6 +7,7 @@ import { getUnreadQuoteRequestsAction } from "../../../modules/quotes/quoteActio
 import { getPendingQuoteRequestsCountAction } from "../../../modules/quotes/quoteActions.js";
 import { generateQuotePdfAction } from "../../../modules/quotes/quoteActions.js";
 import { canContactAccessQuote } from "../../policies/quoteAccess.policy.js";
+import { withPdfErrors } from "../../pdfErrors.js";
 
 export const quotes = async (_parent, { limit, offset }, ctx) => {
   requireRoles(ctx.user, ["ADMIN", "VENTAS", "CONTACT_PORTAL"]);
@@ -59,5 +60,5 @@ export const generateQuotePdf = async (_parent, { quote_id }, ctx) => {
     }
   }
 
-  return generateQuotePdfAction({ quote_id });
+  return withPdfErrors(() => generateQuotePdfAction({ quote_id }));
 };

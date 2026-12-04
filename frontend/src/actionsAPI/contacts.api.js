@@ -1,5 +1,8 @@
 import { axiosClient } from "./axiosClient";
 import { gql } from "../utils/graphqlClient";
+import { withSalesInvalidation } from "../services/salesCacheMutation";
+
+const SALES_CONTACT_FIELDS = ["full_name", "email", "phone", "position_title", "has_portal_access"];
 
 const graphQlBaseUrl =
   import.meta.env.VITE_API_URL || "http://localhost:4000/graphql";
@@ -40,11 +43,12 @@ export async function updateContactApi(id, input) {
         position_title
         has_portal_access
         is_active
+        email_delivery { success message job_id delivery_status email_sent_at }
       }
     }
   `;
-  const data = await gql(query, { id, input });
-  return data.updateContact;
+  return withSalesInvalidation(async () => (await gql(query, { id, input })).updateContact,
+    { input, fields: SALES_CONTACT_FIELDS, summaryFields: ["full_name", "email"] });
 }
 
 export async function deleteContactApi(id) {
@@ -53,8 +57,7 @@ export async function deleteContactApi(id) {
       deleteContact(id: $id)
     }
   `;
-  const data = await gql(query, { id });
-  return data.deleteContact;
+  return withSalesInvalidation(async () => (await gql(query, { id })).deleteContact);
 }
 
 export async function listContactProductsApi(contactId) {
@@ -168,16 +171,17 @@ export async function listContactsDynamicByClientApi(clientId) {
 }
 
 export async function updateContactDynamicApi(id, input) {
-  const { data } = await axiosClient.put(
+  return withSalesInvalidation(async () => { const { data } = await axiosClient.put(
     restUrl(`/api/contacts/${id}/dynamic`),
     input,
   );
   return data;
+  }, { input, fields: SALES_CONTACT_FIELDS, summaryFields: ["full_name", "email"] });
 }
 
 export async function importContactsFromDriveApi({ fileUrl, clientId }) {
   try {
-    const { data } = await axiosClient.post(
+    return await withSalesInvalidation(async () => { const { data } = await axiosClient.post(
       restUrl("/api/contacts/import-drive"),
       {
         fileUrl,
@@ -185,6 +189,7 @@ export async function importContactsFromDriveApi({ fileUrl, clientId }) {
       },
     );
     return data;
+    });
   } catch (error) {
     const message =
       error?.response?.data?.message ||

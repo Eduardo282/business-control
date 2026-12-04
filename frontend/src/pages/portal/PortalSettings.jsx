@@ -2,10 +2,11 @@ import { useState } from "react";
 import { Eye, EyeOff, Lock, Save } from "@icons";
 import { changePortalPasswordApi } from "../../actionsAPI/portal.api";
 import { notificationService } from "../../services/notificationService";
-import { useOutletContext } from "react-router-dom";
+import { useNavigate, useOutletContext } from "react-router-dom";
 
 export default function PortalSettings() {
   const { contact } = useOutletContext();
+  const navigate = useNavigate();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -35,6 +36,7 @@ export default function PortalSettings() {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
+      navigate("/portal/login", { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {

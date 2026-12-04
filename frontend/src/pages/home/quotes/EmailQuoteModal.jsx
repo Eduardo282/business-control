@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Card from "../../../components/ui/Card";
 import Input from "../../../components/ui/Input";
 import Button from "../../../components/ui/Button";
@@ -12,12 +12,23 @@ export default function EmailQuoteModal({
   sending,
   error,
   success,
+  noticeType = "success",
+  pendingDraft = null,
 }) {
   const [emailTo, setEmailTo] = useState("");
   const [emailMessage, setEmailMessage] = useState("");
+  const initializedQuote = useRef(null);
 
   useEffect(() => {
-    if (!isOpen || !quote) return;
+    if (!isOpen || !quote) { initializedQuote.current = null; return; }
+    if (pendingDraft) {
+      initializedQuote.current = quote;
+      setEmailTo(pendingDraft.contact_email);
+      setEmailMessage(pendingDraft.message);
+      return;
+    }
+    if (initializedQuote.current === quote) return;
+    initializedQuote.current = quote;
 
     const quoteFolio = quote.folio ? String(quote.folio).trim() : `#${quote.id ?? ""}`;
     const contactWithEmail =
@@ -36,7 +47,7 @@ cualquier ajuste que considere necesario..\n\nSaludos,\n${
         quote.user?.full_name || "Equipo de Ventas"
       }`
     );
-  }, [isOpen, quote]);
+  }, [isOpen, quote, pendingDraft]);
 
   if (!isOpen) return null;
 
@@ -65,6 +76,7 @@ cualquier ajuste que considere necesario..\n\nSaludos,\n${
               className="w-full rounded-xl border border-light-border dark:border-white/10 bg-light-bg dark:bg-black/30 p-2 text-light-text-primary dark:text-zinc-200 outline-none focus:ring-1 focus:ring-primary-500 text-sm"
               onChange={(e) => setEmailTo(e.target.value)}
               value={emailTo}
+              disabled={sending || Boolean(pendingDraft)}
             >
               <option value="">-- Seleccionar o Escribir abajo --</option>
               {quote.client?.contacts?.map((contact) => (
@@ -82,6 +94,7 @@ cualquier ajuste que considere necesario..\n\nSaludos,\n${
             placeholder="ej: cliente@empresa.com"
             className="bg-light-bg dark:bg-black/30 border-light-border dark:border-white/10 text-light-text-primary dark:text-zinc-200"
             required
+            disabled={sending || Boolean(pendingDraft)}
           />
 
           <div className="space-y-1">
@@ -94,6 +107,7 @@ cualquier ajuste que considere necesario..\n\nSaludos,\n${
               value={emailMessage}
               onChange={(e) => setEmailMessage(e.target.value)}
               required
+              disabled={sending || Boolean(pendingDraft)}
             />
           </div>
 
@@ -104,7 +118,9 @@ cualquier ajuste que considere necesario..\n\nSaludos,\n${
           )}
 
           {success && (
-            <div className="p-3 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 text-xs border border-emerald-500/20">
+            <div role="status" className={`p-3 rounded-xl text-xs border ${noticeType === "warning"
+              ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20"
+              : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border-emerald-500/20"}`}>
               {success}
             </div>
           )}
@@ -127,7 +143,7 @@ cualquier ajuste que considere necesario..\n\nSaludos,\n${
               disabled={sending}
               className="shadow-lg shadow-primary-500/20 button-primary"
             >
-              {sending ? "Enviando…" : "Enviar Correo"}
+              {sending ? "Procesando…" : pendingDraft || (success && noticeType === "warning") ? "Consultar correo" : "Enviar Correo"}
             </Button>
           </div>
         </form>
