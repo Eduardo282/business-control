@@ -73,3 +73,8 @@ export function uniqueSaleFacetValues(values) {
   }
   return [...unique.values()].sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
 }
+
+
+export function isLargeExport(rowCount) {
+  return Number(rowCount) > SALES_EXPORT_MAX_ROWS;
+}
