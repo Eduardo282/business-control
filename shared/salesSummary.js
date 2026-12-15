@@ -1,5 +1,5 @@
 export const SALES_EXPORT_BATCH_SIZE = 1000;
-export const SALES_EXPORT_MAX_ROWS = 10_000;
+export const SALES_EXPORT_MAX_ROWS = 20_000;
 export const SALES_EXPORT_MAX_BYTES = 32 * 1024 * 1024;
 
 export function normalizeSalesSearch(value) {
