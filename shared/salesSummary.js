@@ -1,4 +1,4 @@
-export const SALES_EXPORT_BATCH_SIZE = 1000;
+export const SALES_EXPORT_BATCH_SIZE = 500;
 export const SALES_EXPORT_MAX_ROWS = 15_000;
 export const SALES_EXPORT_MAX_BYTES = 64 * 1024 * 1024;
 
