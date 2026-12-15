@@ -8,7 +8,8 @@ export function normalizeSalesSearch(value) {
 }
 
 export function formatSaleMoney(value) {
-  return Number(value || 0).toLocaleString("es-MX", { style: "currency", currency: "MXN" });
+  const numeric = Number(value);
+  return (Number.isFinite(numeric) ? numeric : 0).toLocaleString("es-MX", { style: "currency", currency: "MXN" });
 }
 
 export function formatSaleDate(value, timeZone) {
@@ -78,3 +79,4 @@ export function uniqueSaleFacetValues(values) {
 export function isLargeExport(rowCount) {
   return Number(rowCount) > SALES_EXPORT_MAX_ROWS;
 }
+
