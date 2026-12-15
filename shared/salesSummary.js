@@ -59,6 +59,11 @@ export function matchesSaleSummary(sale, { q = "", filters = {}, timeZone }, por
     (!normalizeSalesSearch(filters.folio) || normalizeSalesSearch(saleFolio(sale)) === normalizeSalesSearch(filters.folio));
 }
 
+/**
+ * Deduplicate and sort facet values ignoring case and accents.
+ * @param {Array<string>} values
+ * @returns {Array<string>}
+ */
 export function uniqueSaleFacetValues(values) {
   const unique = new Map();
   for (const value of values) {
